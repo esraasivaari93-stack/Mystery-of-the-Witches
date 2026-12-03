@@ -288,6 +288,12 @@ export class Game {
 
   // ---------------------------------------------------------------- test yardımcıları
 
+  /** Sadece geliştirme için: seviyeyi bir artırır. */
+  debugLevelUp(): void {
+    this.level++;
+    this.events.push({ type: 'levelUp', level: this.level });
+  }
+
   /** Sadece testler için: aktif parçayı değiştirir. */
   debugSetPiece(gems: Triple, col: number, row = 0): void {
     this.piece = { gems, col, row, progress: 0 };

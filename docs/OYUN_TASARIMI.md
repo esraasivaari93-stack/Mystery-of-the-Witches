@@ -1,4 +1,4 @@
-# Mystery of the Witches — Oyun Tasarım Belgesi (Taslak v0.1)
+# Mystery of the Witches — Oyun Tasarım Belgesi (Taslak v0.2)
 
 > Düşen üçlü sütunları eşleştirme türünde, gerçekçi görsel ve fiziksel his hedefleyen,
 > cadılık temalı bir bulmaca oyunu. Tür mekaniği 1990'ların düşen-mücevher oyunlarından
@@ -59,7 +59,39 @@ ağır ve gerçek hissettiren taşlar; her eşleşme bir ritüelin parçası.
 
 ---
 
+## 2.6 Cadı Profilleri (v0.2)
+
+Oyuncu ana menüde üç cadıdan birini seçer. Her cadının **kendi arka planı, kendi 6 taşlık takımı
+ve kendi büyü rengi** vardır. Her cadı **4 aşamadan** geçer: yaşlı ve çirkin başlar, seviye
+ilerledikçe gençleşip güçlenir. Ekranın solunda çerçeveli portresi durur.
+
+| Profil | Büyü rengi | Taş takımı (6 taş, hepsinin silueti farklı) |
+|---|---|---|
+| **Orman Cadısı** — Üvez dalının bekçisi | Yeşil | Zümrüt Yaprağı, Üvez Lalı, Kehribar, Dağ Kristali, Turkuaz, Kara Kehribar |
+| **Ay Cadısı** — Mor salkımların kâhini | Mor | Ametist, Ay Taşı (hilal), Lal, Yıldız Safiri, Sitrin, Obsidyen |
+| **Güneş Cadısı** — Şafak ışığının taşıyıcısı | Altın | Güneş Taşı, Altın Topaz, İnci, Peridot, Akuamarin, Tanzanit |
+
+**Aşamalar** (Sonsuz modda seviyeye bağlı; `src/core/config.ts` → `STAGE_LEVELS`):
+
+| Aşama | Ad | Başladığı seviye |
+|---|---|---|
+| 1 | Yaşlı Cadı | 1 |
+| 2 | Bilge Cadı | 4 |
+| 3 | Genç Cadı | 7 |
+| 4 | Kudretli Cadı | 10 |
+
+Aşama değişince portre ışık patlamasıyla bir sonraki görsele dönüşür. Hikâye modunda aşamalar
+bölümlere bağlanacak.
+
+**Büyü ve patlama:** Taşlar eşleştiğinde cadının asasının ucu parlar, oradan çıkan ışık topları
+kavis çizerek taşlara uçar. Ulaştığı taş içten parlar, kırılır ve **kendi renginde bir toz bulutu**
+çıkararak dağılır.
+
+---
+
 ## 3. Taşlar (Mineraller)
+
+> v0.2 notu: Taşlar artık profile göre değişiyor (bkz. 2.6). Aşağıdaki tablo ilk taslaktır.
 
 Altı temel taş. Her birinin **farklı rengi VE farklı silueti** olacak (renk körlüğü
 erişilebilirliği için şart).

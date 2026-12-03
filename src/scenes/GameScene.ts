@@ -1,9 +1,8 @@
 import Phaser from 'phaser';
-import { CONFIG, TOTAL_ROWS } from '../core/config';
+import { CONFIG, STAGE_LEVELS, TOTAL_ROWS, stageForLevel } from '../core/config';
 import { Game } from '../core/Game';
-import { ClearedGem, Gem, GameEvent } from '../core/types';
+import { ClearedGem, Gem, GameEvent, NORMAL_GEMS } from '../core/types';
 import { addBackground, addCandle } from '../render/Decor';
-import { GEM_INFO, gemTextureKey } from '../render/gemInfo';
 import {
   BOARD_H,
   BOARD_W,
@@ -13,18 +12,33 @@ import {
   FONT,
   FRAME_PAD,
   HEIGHT,
+  HUD_X,
   INK,
   WIDTH,
   colX,
   rowY,
 } from '../render/layout';
+import { Portrait } from '../render/Portrait';
+import {
+  Profile,
+  backgroundKey,
+  gemStyle,
+  gemTextureKey,
+  getProfile,
+  loadBest,
+  loadProfileId,
+  saveBest,
+} from '../render/profiles';
 import { sfx } from '../render/Sfx';
 
 const GEM_SIZE = CELL * 0.94;
 const DAS_DELAY = 170;
 const DAS_REPEAT = 50;
 const SWIPE_STEP = 36;
-const BEST_KEY = 'motw_best';
+/** Büyünün asadan taşa uçuş süresi (ms). */
+const BOLT_MS = 250;
+const MAX_BOLTS = 8;
+const STAGE_NAMES = ['Yaşlı Cadı', 'Bilge Cadı', 'Genç Cadı', 'Kudretli Cadı'];
 
 interface CollapseAnim {
   fromR: number;
@@ -32,35 +46,28 @@ interface CollapseAnim {
   start: number;
 }
 
-function loadBest(): number {
-  try {
-    return Number(localStorage.getItem(BEST_KEY)) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function saveBest(v: number) {
-  try {
-    localStorage.setItem(BEST_KEY, String(v));
-  } catch {
-    /* depolama kapalı olabilir */
-  }
+interface GemFx {
+  shards: Phaser.GameObjects.Particles.ParticleEmitter;
+  cloud: Phaser.GameObjects.Particles.ParticleEmitter;
+  sparks: Phaser.GameObjects.Particles.ParticleEmitter;
 }
 
 export class GameScene extends Phaser.Scene {
   private core!: Game;
+  private profile!: Profile;
+  private portrait!: Portrait;
   private layer!: Phaser.GameObjects.Container;
   private cells: Phaser.GameObjects.Image[][] = [];
   private pieceImgs: Phaser.GameObjects.Image[] = [];
   private nextImgs: Phaser.GameObjects.Image[] = [];
-  private emitters = new Map<Gem, { shards: Phaser.GameObjects.Particles.ParticleEmitter; dust: Phaser.GameObjects.Particles.ParticleEmitter }>();
+  private fx = new Map<Gem, GemFx>();
 
   private collapse = new Map<number, CollapseAnim>();
   private squash = new Map<number, number>();
   private landSoundPlayed = false;
 
-  private texts!: Record<'score' | 'best' | 'level' | 'gems' | 'chain', Phaser.GameObjects.Text>;
+  private texts!: Record<'score' | 'best' | 'level' | 'stage' | 'progress' | 'stats', Phaser.GameObjects.Text>;
+  private progressBar!: Phaser.GameObjects.Rectangle;
   private overlay!: Phaser.GameObjects.Container;
   private overlayTitle!: Phaser.GameObjects.Text;
   private overlayBody!: Phaser.GameObjects.Text;
@@ -79,17 +86,21 @@ export class GameScene extends Phaser.Scene {
   }
 
   create() {
-    this.core = new Game();
-    this.best = loadBest();
+    this.profile = getProfile(this.registry.get('profile') ?? loadProfileId());
+    // Test kolaylığı: adrese ?seviye=7 eklenirse oyun o seviyeden başlar.
+    const startLevel = Math.max(1, Number(new URLSearchParams(location.search).get('seviye')) || 1);
+    this.core = new Game({ startLevel });
+    this.best = loadBest(this.profile);
     this.collapse.clear();
     this.squash.clear();
+    this.fx.clear();
     this.paused = false;
     this.canRestart = false;
 
-    addBackground(this);
-    addCandle(this, 70, 705, 0.9);
-    addCandle(this, 1212, 712, 0.8);
+    addBackground(this, backgroundKey(this.profile));
+    addCandle(this, 1215, 712, 0.8);
 
+    this.portrait = new Portrait(this, this.profile, stageForLevel(this.core.level));
     this.buildBoard();
     this.buildHud();
     this.buildOverlay();
@@ -108,47 +119,59 @@ export class GameScene extends Phaser.Scene {
     const maskShape = this.make.graphics({}, false).fillRect(BOARD_X, BOARD_Y, BOARD_W, BOARD_H);
     this.layer.setMask(maskShape.createGeometryMask());
 
+    const key0 = gemTextureKey(this.profile, Gem.Amethyst);
     this.cells = [];
     for (let r = 0; r < TOTAL_ROWS; r++) {
       const row: Phaser.GameObjects.Image[] = [];
       for (let c = 0; c < CONFIG.cols; c++) {
-        const img = this.add.image(colX(c), rowY(r), gemTextureKey(Gem.Amethyst)).setVisible(false);
+        const img = this.add.image(colX(c), rowY(r), key0).setVisible(false);
         this.layer.add(img);
         row.push(img);
       }
       this.cells.push(row);
     }
     this.pieceImgs = [0, 1, 2].map(() => {
-      const img = this.add.image(0, 0, gemTextureKey(Gem.Amethyst));
+      const img = this.add.image(0, 0, key0);
       this.layer.add(img);
       return img;
     });
 
-    for (const gem of Object.values(Gem).filter((v) => typeof v === 'number') as Gem[]) {
-      const tint = GEM_INFO[gem].particle;
+    for (const gem of [...NORMAL_GEMS, Gem.WitchEye]) {
+      const tint = gemStyle(this.profile, gem).particle;
       const shards = this.add.particles(0, 0, 'fx_shard', {
         emitting: false,
-        speed: { min: 60, max: 230 },
-        angle: { min: 200, max: 340 },
-        gravityY: 700,
-        lifespan: { min: 450, max: 800 },
+        speed: { min: 70, max: 260 },
+        angle: { min: 0, max: 360 },
+        gravityY: 650,
+        lifespan: { min: 450, max: 850 },
         scale: { start: 0.9, end: 0.3 },
         rotate: { min: 0, max: 360 },
         alpha: { start: 1, end: 0 },
         tint,
       });
-      const dust = this.add.particles(0, 0, 'fx_dust', {
+      // Taşın renginde kabaran toz bulutu
+      const cloud = this.add.particles(0, 0, 'fx_smoke', {
         emitting: false,
-        speed: { min: 8, max: 40 },
-        gravityY: -25,
-        lifespan: { min: 600, max: 1100 },
-        scale: { start: 0.5, end: 1.4 },
-        alpha: { start: 0.45, end: 0 },
+        speed: { min: 12, max: 75 },
+        angle: { min: 0, max: 360 },
+        gravityY: -22,
+        lifespan: { min: 900, max: 1600 },
+        scale: { start: 0.3, end: 1.35 },
+        alpha: { start: 0.85, end: 0 },
+        rotate: { min: 0, max: 360 },
+        tint,
+      });
+      const sparks = this.add.particles(0, 0, 'fx_dust', {
+        emitting: false,
+        speed: { min: 30, max: 140 },
+        lifespan: { min: 300, max: 700 },
+        scale: { start: 0.35, end: 0 },
+        alpha: { start: 1, end: 0 },
         tint,
         blendMode: Phaser.BlendModes.ADD,
       });
-      this.layer.add([shards, dust]);
-      this.emitters.set(gem, { shards, dust });
+      this.layer.add([shards, cloud, sparks]);
+      this.fx.set(gem, { shards, cloud, sparks });
     }
 
     this.add.image(BOARD_X, BOARD_Y, 'cabinet_glass').setOrigin(0).setDisplaySize(BOARD_W, BOARD_H);
@@ -159,55 +182,51 @@ export class GameScene extends Phaser.Scene {
   }
 
   private buildHud() {
-    const label = (x: number, y: number, s: string) =>
-      this.add.text(x, y, s, { fontFamily: FONT, fontSize: '16px', color: '#6b4422', fontStyle: 'italic' }).setOrigin(0.5);
-    const value = (x: number, y: number, size = 34) =>
-      this.add.text(x, y, '0', { fontFamily: FONT, fontSize: `${size}px`, color: INK }).setOrigin(0.5);
+    const label = (y: number, s: string) =>
+      this.add.text(HUD_X, y, s, { fontFamily: FONT, fontSize: '16px', color: '#6b4422', fontStyle: 'italic' }).setOrigin(0.5);
+    const value = (y: number, size: number) =>
+      this.add.text(HUD_X, y, '0', { fontFamily: FONT, fontSize: `${size}px`, color: INK }).setOrigin(0.5);
 
-    // Sol: puan
-    const lx = 240;
-    this.add.image(lx, 235, 'parchment_side');
-    label(lx, 130, 'Puan');
-    const score = value(lx, 172, 40);
-    label(lx, 250, 'En iyi');
-    const best = value(lx, 285, 26);
-    this.add.image(lx, 520, 'parchment_small');
-    label(lx, 450, 'Seviye');
-    const level = value(lx, 482, 30);
-    label(lx, 535, 'Silinen taş · En uzun zincir');
-    const gems = value(lx, 568, 22);
-    const chain = gems; // aynı satırda gösteriliyor
-    this.texts = { score, best, level, gems, chain };
-
-    // Sağ: sıradaki parça tepsisi
-    const rx = 1040;
-    this.add.image(rx, 235, 'parchment_side');
-    label(rx, 115, 'Sıradaki');
+    // Sıradaki parça tepsisi
+    this.add.image(HUD_X, 150, 'parchment_next');
+    label(48, 'Sıradaki');
     const tray = this.add.graphics();
-    tray.fillStyle(0x3a2412, 0.85).fillRoundedRect(rx - 40, 140, 80, 168, 10);
-    tray.lineStyle(2, 0x9c7038, 0.9).strokeRoundedRect(rx - 40, 140, 80, 168, 10);
-    this.nextImgs = [0, 1, 2].map((i) => this.add.image(rx, 170 + i * 54, gemTextureKey(Gem.Amethyst)).setDisplaySize(50, 50));
+    tray.fillStyle(0x3a2412, 0.88).fillRoundedRect(HUD_X - 40, 66, 80, 168, 10);
+    tray.lineStyle(2, 0x9c7038, 0.9).strokeRoundedRect(HUD_X - 40, 66, 80, 168, 10);
+    this.nextImgs = [0, 1, 2].map((i) =>
+      this.add.image(HUD_X, 96 + i * 54, gemTextureKey(this.profile, Gem.Amethyst)).setDisplaySize(50, 50),
+    );
 
-    this.add.image(rx, 520, 'parchment_small');
-    this.add
-      .text(rx, 520, '← →  kaydır\n↑ / X  döndür\n↓  hızlı düşür\nBoşluk  bırak\nP  duraklat', {
-        fontFamily: FONT,
-        fontSize: '16px',
-        color: INK,
-        align: 'center',
-        lineSpacing: 6,
-      })
+    // Puan
+    this.add.image(HUD_X, 385, 'parchment_small');
+    label(315, 'Puan');
+    const score = value(352, 38);
+    label(398, 'En iyi');
+    const best = value(428, 22);
+
+    // Seviye ve cadının aşaması
+    this.add.image(HUD_X, 597, 'parchment_small');
+    label(522, 'Seviye');
+    const level = value(552, 28);
+    const stage = this.add
+      .text(HUD_X, 590, '', { fontFamily: FONT, fontSize: '17px', color: '#4a2a10', fontStyle: 'italic' })
       .setOrigin(0.5);
+    this.add.rectangle(HUD_X, 615, 180, 8, 0x3a2412, 0.35).setStrokeStyle(1, 0x6b4422, 0.6);
+    this.progressBar = this.add.rectangle(HUD_X - 90, 615, 0, 8, this.profile.magic, 0.95).setOrigin(0, 0.5);
+    const progress = this.add.text(HUD_X, 633, '', { fontFamily: FONT, fontSize: '13px', color: '#6b4422' }).setOrigin(0.5);
+    const stats = this.add.text(HUD_X, 660, '', { fontFamily: FONT, fontSize: '14px', color: INK }).setOrigin(0.5);
+
+    this.texts = { score, best, level, stage, progress, stats };
   }
 
   private buildOverlay() {
     const dim = this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 0x000000, 0.6);
-    const sheet = this.add.image(WIDTH / 2, HEIGHT / 2, 'parchment_wide');
+    const sheet = this.add.image(WIDTH / 2, HEIGHT / 2, 'parchment_wide').setScale(1.1);
     this.overlayTitle = this.add
-      .text(WIDTH / 2, HEIGHT / 2 - 95, '', { fontFamily: FONT, fontSize: '40px', color: INK, fontStyle: 'italic' })
+      .text(WIDTH / 2, HEIGHT / 2 - 105, '', { fontFamily: FONT, fontSize: '40px', color: INK, fontStyle: 'italic' })
       .setOrigin(0.5);
     this.overlayBody = this.add
-      .text(WIDTH / 2, HEIGHT / 2 + 30, '', { fontFamily: FONT, fontSize: '20px', color: INK, align: 'center', lineSpacing: 8 })
+      .text(WIDTH / 2, HEIGHT / 2 + 25, '', { fontFamily: FONT, fontSize: '20px', color: INK, align: 'center', lineSpacing: 8 })
       .setOrigin(0.5);
     this.overlay = this.add.container(0, 0, [dim, sheet, this.overlayTitle, this.overlayBody]).setDepth(100).setVisible(false);
   }
@@ -280,14 +299,19 @@ export class GameScene extends Phaser.Scene {
   private onKeyDown(e: KeyboardEvent) {
     sfx.unlock();
     if (this.core.phase === 'gameOver') {
-      if (this.canRestart && (e.code === 'Enter' || e.code === 'Space')) this.scene.restart();
+      if (!this.canRestart) return;
+      if (e.code === 'Enter' || e.code === 'Space') this.scene.restart();
+      if (e.code === 'KeyM') this.toMenu();
       return;
     }
     if (e.code === 'KeyP' || e.code === 'Escape') {
       if (!e.repeat) this.togglePause();
       return;
     }
-    if (this.paused) return;
+    if (this.paused) {
+      if (e.code === 'KeyM') this.toMenu();
+      return;
+    }
     switch (e.code) {
       case 'ArrowLeft':
       case 'ArrowRight': {
@@ -305,6 +329,10 @@ export class GameScene extends Phaser.Scene {
         break;
       case 'Space':
         if (!e.repeat) this.core.hardDrop();
+        break;
+      case 'KeyL':
+        // Yalnızca geliştirme sürümünde: aşama geçişlerini denemek için seviye atla.
+        if (import.meta.env.DEV) this.core.debugLevelUp();
         break;
     }
   }
@@ -330,8 +358,13 @@ export class GameScene extends Phaser.Scene {
   private togglePause() {
     if (this.core.phase === 'gameOver') return;
     this.paused = !this.paused;
-    if (this.paused) this.showOverlay('Duraklatıldı', 'Devam etmek için P’ye bas ya da dokun');
+    if (this.paused) this.showOverlay('Duraklatıldı', 'Devam etmek için P’ye bas ya da dokun\n\nM: ana menü');
     else this.overlay.setVisible(false);
+  }
+
+  private toMenu() {
+    this.cameras.main.fadeOut(350, 0, 0, 0);
+    this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start('Menu'));
   }
 
   // ------------------------------------------------------------ olaylar
@@ -357,19 +390,18 @@ export class GameScene extends Phaser.Scene {
           const bottom = e.cells[e.cells.length - 1];
           sfx.land(bottom.gem, 1);
           this.cameras.main.shake(70, 0.0025);
-          this.emitters.get(bottom.gem)?.dust.explode(5, colX(bottom.c), rowY(bottom.r) + CELL * 0.4);
+          this.fx.get(bottom.gem)?.cloud.explode(3, colX(bottom.c), rowY(bottom.r) + CELL * 0.4);
         }
         break;
       }
       case 'clear':
-        this.playClear(e.gems, e.chain, e.points, e.witchEye);
+        this.castSpell(e.gems, e.chain, e.points, e.witchEye);
         break;
       case 'collapse':
         for (const m of e.moves) this.collapse.set(m.toR * CONFIG.cols + m.c, { fromR: m.fromR, toR: m.toR, start: now });
         break;
       case 'levelUp':
-        sfx.magic();
-        this.floatText(WIDTH / 2, BOARD_Y + BOARD_H / 2, `Seviye ${e.level}`, 44, '#ffe2a8');
+        this.onLevelUp(e.level);
         break;
       case 'gameOver':
         this.onGameOver();
@@ -377,54 +409,158 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private playClear(gems: ClearedGem[], chain: number, points: number, witchEye: boolean) {
-    sfx.shatter(gems.length, chain);
-    if (witchEye) {
-      sfx.magic();
-      this.cameras.main.flash(350, 120, 255, 200);
+  private onLevelUp(level: number) {
+    sfx.magic();
+    const stage = stageForLevel(level);
+    if (stage > this.portrait.stage) {
+      this.portrait.transform(stage);
+      this.floatText(BOARD_X + BOARD_W / 2, BOARD_Y + BOARD_H / 2 - 30, STAGE_NAMES[stage], 40, this.profile.accent, 2200);
+      this.floatText(BOARD_X + BOARD_W / 2, BOARD_Y + BOARD_H / 2 + 14, 'Cadın güç kazandı', 20, '#f1dfb8', 2200);
+    } else {
+      this.floatText(BOARD_X + BOARD_W / 2, BOARD_Y + BOARD_H / 2, `Seviye ${level}`, 44, '#ffe2a8');
     }
+  }
+
+  /**
+   * Cadı asasını kaldırır, ışık asanın ucundan taşlara uçar; ulaştığı taş
+   * kendi renginde bir toz bulutuyla patlar.
+   */
+  private castSpell(gems: ClearedGem[], chain: number, points: number, witchEye: boolean) {
+    const magic = this.profile.magic;
+    const [tx, ty] = this.portrait.tip();
+    this.portrait.cast(Math.min(1 + (chain - 1) * 0.5 + (witchEye ? 1 : 0), 3));
+    if (witchEye) sfx.magic();
+
+    // Patlayana kadar taşlar yerinde görünsün (çekirdek onları çoktan sildi).
+    const imgs = gems.map((g) => {
+      const img = this.add.image(colX(g.c), rowY(g.r), gemTextureKey(this.profile, g.gem)).setDisplaySize(GEM_SIZE, GEM_SIZE);
+      this.layer.add(img);
+      return img;
+    });
+
+    // Her büyü topu bir grup taşa gider.
+    const boltCount = Math.min(gems.length, MAX_BOLTS);
+    const groups: number[][] = Array.from({ length: boltCount }, () => []);
+    gems.forEach((_, i) => groups[i % boltCount].push(i));
+
+    let soundPlayed = false;
+    groups.forEach((group, b) => {
+      const first = gems[group[0]];
+      this.flyBolt(tx, ty, colX(first.c), rowY(first.r), b * 28, magic, witchEye ? 1.4 : 1, () => {
+        if (!soundPlayed) {
+          soundPlayed = true;
+          sfx.shatter(gems.length, chain);
+          if (witchEye) this.cameras.main.flash(300, 160, 255, 210);
+        }
+        for (const i of group) this.burst(gems[i], imgs[i]);
+      });
+    });
+
     let sx = 0;
     let sy = 0;
     for (const g of gems) {
-      const x = colX(g.c);
-      const y = rowY(g.r);
-      sx += x;
-      sy += y;
-      const key = gemTextureKey(g.gem);
-      const img = this.add.image(x, y, key).setDisplaySize(GEM_SIZE, GEM_SIZE);
-      const flash = this.add.image(x, y, key).setDisplaySize(GEM_SIZE, GEM_SIZE).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0);
-      this.layer.add([img, flash]);
-      const base = img.scaleX;
-      // Önce içten parlar, sonra çatlayıp toza dönüşür.
-      this.tweens.add({ targets: flash, alpha: 0.9, duration: CONFIG.clearMs * 0.35, yoyo: true, onComplete: () => flash.destroy() });
-      this.tweens.add({
-        targets: img,
-        delay: CONFIG.clearMs * 0.3,
-        scale: base * 0.55,
-        alpha: 0,
-        angle: Phaser.Math.Between(-25, 25),
-        duration: CONFIG.clearMs * 0.7,
-        ease: 'Quad.in',
-        onStart: () => {
-          const em = this.emitters.get(g.gem);
-          em?.shards.explode(7, x, y);
-          em?.dust.explode(4, x, y);
-        },
-        onComplete: () => img.destroy(),
-      });
+      sx += colX(g.c);
+      sy += rowY(g.r);
     }
     const n = Math.max(gems.length, 1);
-    if (points > 0) this.floatText(sx / n, sy / n, `+${points}`, 22 + Math.min(chain, 5) * 3, '#ffd98a');
-    if (chain >= 2) this.floatText(WIDTH / 2, BOARD_Y + 60, `Zincir ×${chain}`, 30 + chain * 2, '#f0c8ff');
+    this.time.delayedCall(BOLT_MS, () => {
+      if (points > 0) this.floatText(sx / n, sy / n, `+${points}`, 22 + Math.min(chain, 5) * 3, '#ffe6a8');
+      if (chain >= 2) this.floatText(BOARD_X + BOARD_W / 2, BOARD_Y + 60, `Zincir ×${chain}`, 30 + chain * 2, this.profile.accent);
+    });
   }
 
-  private floatText(x: number, y: number, s: string, size: number, color: string) {
+  /** Asanın ucundan hedefe kavisli uçan ışık topu ve izi. */
+  private flyBolt(x0: number, y0: number, x1: number, y1: number, delay: number, tint: number, size: number, onHit: () => void) {
+    const cx = (x0 + x1) / 2 + Phaser.Math.Between(-40, 40);
+    const cy = Math.min(y0, y1) - Phaser.Math.Between(60, 160);
+    const orb = this.add
+      .image(x0, y0, 'fx_dust')
+      .setTint(tint)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setScale(0.9 * size)
+      .setDepth(41)
+      .setVisible(false);
+    const core = this.add.image(x0, y0, 'fx_dust').setBlendMode(Phaser.BlendModes.ADD).setScale(0.35 * size).setDepth(42).setVisible(false);
+    const trail = this.add
+      .particles(0, 0, 'fx_dust', {
+        speed: { min: 4, max: 30 },
+        lifespan: { min: 220, max: 480 },
+        scale: { start: 0.55 * size, end: 0 },
+        alpha: { start: 0.85, end: 0 },
+        tint,
+        blendMode: Phaser.BlendModes.ADD,
+        frequency: 10,
+        emitting: false,
+      })
+      .setDepth(40);
+    trail.startFollow(orb);
+
+    const curve = new Phaser.Curves.QuadraticBezier(
+      new Phaser.Math.Vector2(x0, y0),
+      new Phaser.Math.Vector2(cx, cy),
+      new Phaser.Math.Vector2(x1, y1),
+    );
+    const pos = new Phaser.Math.Vector2();
+    this.tweens.addCounter({
+      from: 0,
+      to: 1,
+      delay,
+      duration: BOLT_MS,
+      ease: 'Sine.in',
+      onStart: () => {
+        orb.setVisible(true);
+        core.setVisible(true);
+        trail.start();
+      },
+      onUpdate: (tw) => {
+        curve.getPoint(tw.getValue() ?? 0, pos);
+        orb.setPosition(pos.x, pos.y);
+        core.setPosition(pos.x, pos.y);
+      },
+      onComplete: () => {
+        orb.destroy();
+        core.destroy();
+        trail.stop();
+        this.time.delayedCall(600, () => trail.destroy());
+        onHit();
+      },
+    });
+  }
+
+  /** Taşın patlaması: içten parlama, kırık parçalar, renkli toz bulutu. */
+  private burst(g: ClearedGem, img: Phaser.GameObjects.Image) {
+    const x = colX(g.c);
+    const y = rowY(g.r);
+    const fx = this.fx.get(g.gem);
+    const flash = this.add
+      .image(x, y, img.texture.key)
+      .setDisplaySize(GEM_SIZE, GEM_SIZE)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0.9);
+    this.layer.add(flash);
+    const base = img.scaleX;
+    this.tweens.add({ targets: flash, alpha: 0, scale: base * 1.5, duration: 260, onComplete: () => flash.destroy() });
+    this.tweens.add({
+      targets: img,
+      scale: base * 1.18,
+      duration: 70,
+      yoyo: true,
+      onComplete: () => {
+        fx?.shards.explode(8, x, y);
+        fx?.cloud.explode(7, x, y);
+        fx?.sparks.explode(6, x, y);
+        img.destroy();
+      },
+    });
+  }
+
+  private floatText(x: number, y: number, s: string, size: number, color: string, duration = 1100) {
     const t = this.add
       .text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color, fontStyle: 'italic' })
       .setOrigin(0.5)
       .setShadow(0, 2, '#000000', 6, true, true)
       .setDepth(50);
-    this.tweens.add({ targets: t, y: y - 40, alpha: { from: 1, to: 0 }, duration: 1100, ease: 'Sine.out', onComplete: () => t.destroy() });
+    this.tweens.add({ targets: t, y: y - 40, alpha: { from: 1, to: 0 }, duration, ease: 'Sine.out', onComplete: () => t.destroy() });
   }
 
   private onGameOver() {
@@ -434,13 +570,13 @@ export class GameScene extends Phaser.Scene {
     const record = g.score > this.best;
     if (record) {
       this.best = g.score;
-      saveBest(g.score);
+      saveBest(this.profile, g.score);
     }
     this.time.delayedCall(600, () => {
       this.canRestart = true;
       this.showOverlay(
         'Dolap taştı',
-        `${record ? 'Yeni rekor!\n' : ''}Puan: ${g.score}\nSeviye ${g.level} · ${g.gemsCleared} taş · en uzun zincir ×${g.bestChain}\n\nYeniden başlamak için Enter’a bas ya da dokun`,
+        `${record ? 'Yeni rekor!\n' : ''}Puan: ${g.score}\nSeviye ${g.level} · ${g.gemsCleared} taş · en uzun zincir ×${g.bestChain}\n\nEnter ya da dokun: yeniden başla\nM: ana menü`,
       );
     });
   }
@@ -465,7 +601,7 @@ export class GameScene extends Phaser.Scene {
   // ------------------------------------------------------------ çizim
 
   private place(img: Phaser.GameObjects.Image, gem: Gem, x: number, y: number, sx = 1, sy = 1) {
-    const key = gemTextureKey(gem);
+    const key = gemTextureKey(this.profile, gem);
     if (img.texture.key !== key) img.setTexture(key);
     const base = GEM_SIZE / img.width;
     img.setPosition(x, y).setScale(base * sx, base * sy).setVisible(true);
@@ -535,13 +671,25 @@ export class GameScene extends Phaser.Scene {
 
     g.next.forEach((gem, i) => {
       const img = this.nextImgs[i];
-      const key = gemTextureKey(gem);
+      const key = gemTextureKey(this.profile, gem);
       if (img.texture.key !== key) img.setTexture(key).setDisplaySize(50, 50);
     });
 
     this.texts.score.setText(String(g.score));
     this.texts.best.setText(String(Math.max(this.best, g.score)));
     this.texts.level.setText(String(g.level));
-    this.texts.gems.setText(`${g.gemsCleared} · ×${g.bestChain}`);
+    const stage = stageForLevel(g.level);
+    this.texts.stage.setText(`${STAGE_NAMES[stage]} · ${stage + 1}/4`);
+    if (stage < STAGE_LEVELS.length - 1) {
+      const from = (STAGE_LEVELS[stage] - 1) * CONFIG.gemsPerLevel;
+      const to = (STAGE_LEVELS[stage + 1] - 1) * CONFIG.gemsPerLevel;
+      const f = Phaser.Math.Clamp((g.gemsCleared - from) / (to - from), 0, 1);
+      this.progressBar.width = 180 * f;
+      this.texts.progress.setText(`Dönüşüme ${Math.max(0, to - g.gemsCleared)} taş`);
+    } else {
+      this.progressBar.width = 180;
+      this.texts.progress.setText('Tüm güçler uyandı');
+    }
+    this.texts.stats.setText(`${g.gemsCleared} taş · en uzun zincir ×${g.bestChain}`);
   }
 }

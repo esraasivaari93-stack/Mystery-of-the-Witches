@@ -21,6 +21,19 @@ npm run build      # dist/ klasörüne yayın sürümü
 | Hızlı düşür | ↓ | Aşağı sürükle ve tut |
 | Bırak | Boşluk | Hızla aşağı kaydır |
 | Duraklat | P / Esc | — |
+| Ana menü (duraklatınca / oyun sonunda) | M | — |
+
+## Cadılar (profiller)
+
+Ana menüde üç cadıdan biri seçilir: **Orman**, **Ay** ve **Güneş Cadısı**. Her birinin kendi arka planı,
+kendi taş takımı ve büyü rengi var. Cadı yaşlı başlar, seviye 4, 7 ve 10'da bir sonraki aşamaya dönüşür.
+
+- Cadı görselleri: `public/assets/profiles/<profil>/stage1..4.webp` (orijinal görseller `art/source/` içinde)
+- Arka planlar: `public/assets/profiles/<profil>/background.jpg` (şimdilik `tools/make_backgrounds.py` ile üretilmiş geçici görseller)
+- Profil tanımları, taş takımları, asa ucu konumları: `src/render/profiles.ts`
+
+Geliştirme sürümünde (`npm run dev`) oyun sırasında **L** tuşu seviyeyi bir artırır, adrese `?seviye=7`
+eklenirse oyun o seviyeden başlar. Bunlar dönüşümleri hızlıca denemek içindir.
 
 ## Proje yapısı
 
@@ -42,17 +55,17 @@ dosyayı `public/assets/` altına koyup `public/assets/manifest.json` içine ana
 ```json
 {
   "images": {
-    "gem_amethyst": "gems/amethyst.png",
-    "bg_cottage": "backgrounds/cottage.jpg"
+    "gem_forest_amber": "gems/forest/amber.png",
+    "gem_moon_amethyst": "gems/moon/amethyst.png"
   }
 }
 ```
 
 | Anahtar | Ne | Önerilen ölçü |
 |---|---|---|
-| `gem_amethyst`, `gem_ruby`, `gem_emerald`, `gem_moonstone`, `gem_amber`, `gem_obsidian` | Taşlar | 256×256 şeffaf PNG |
-| `gem_witch_eye` | Cadı Gözü | 256×256 şeffaf PNG |
-| `bg_cottage` | Arka plan | 1920×1080 |
+| `gem_<profil>_<taş>` ör. `gem_forest_amber`, `gem_moon_star_sapphire`, `gem_sun_pearl` | Taşlar (taş kimlikleri `src/render/profiles.ts` içinde) | 256×256 şeffaf PNG |
+| `gem_<profil>_eye` | Cadı Gözü | 256×256 şeffaf PNG |
+| `bg_forest`, `bg_moon`, `bg_sun` | Profil arka planları (ya da dosyanın üzerine yazın) | 1920×1080 |
 | `cabinet_frame` | Dolap çerçevesi (ortası şeffaf) | 328×650 oranında |
 | `cabinet_back` | Dolabın iç arka yüzü | 276×598 oranında |
 | `cabinet_glass` | Cam yansıması (yarı saydam) | 276×598 oranında |

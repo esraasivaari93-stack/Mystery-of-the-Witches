@@ -1,57 +1,167 @@
 import Phaser from 'phaser';
 import { NORMAL_GEMS } from '../core/types';
-import { addBackground, addCandle } from '../render/Decor';
-import { gemTextureKey } from '../render/gemInfo';
-import { FONT, HEIGHT, INK, WIDTH } from '../render/layout';
+import { addCandle } from '../render/Decor';
+import { CARD_H, CARD_W, FONT, HEIGHT, WIDTH } from '../render/layout';
+import {
+  PROFILES,
+  Profile,
+  backgroundKey,
+  gemTextureKey,
+  getProfile,
+  loadBest,
+  loadProfileId,
+  saveProfileId,
+  stageTextureKey,
+} from '../render/profiles';
 import { sfx } from '../render/Sfx';
 
+interface Card {
+  profile: Profile;
+  root: Phaser.GameObjects.Container;
+  glow: Phaser.GameObjects.Image;
+  images: Phaser.GameObjects.Image[];
+  name: Phaser.GameObjects.Text;
+}
+
+const CARD_Y = 292;
+const CARD_XS = [340, 640, 940];
+const STAGE_CYCLE_MS = 1700;
+
+/** Ana menü: cadı (profil) seçimi. */
 export class MenuScene extends Phaser.Scene {
+  private cards: Card[] = [];
+  private selected = 0;
+  private bgs: Phaser.GameObjects.Image[] = [];
+  private desc!: Phaser.GameObjects.Text;
+  private cycleStage = 0;
+  private starting = false;
+
   constructor() {
     super('Menu');
   }
 
   create() {
-    addBackground(this);
-    addCandle(this, 210, 640, 1.2);
-    addCandle(this, 1070, 650, 1);
+    this.cards = [];
+    this.starting = false;
+    this.selected = Math.max(0, PROFILES.indexOf(getProfile(loadProfileId())));
 
-    // Masada dağınık duran taşlar
-    NORMAL_GEMS.forEach((gem, i) => {
-      const x = WIDTH / 2 - 225 + i * 90;
-      const img = this.add.image(x, 560, gemTextureKey(gem)).setDisplaySize(58, 58).setAngle((i % 2 ? 1 : -1) * 12);
-      this.tweens.add({ targets: img, y: 552, duration: 1800 + i * 170, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
+    this.bgs = PROFILES.map((p) => {
+      const bg = this.add.image(WIDTH / 2, HEIGHT / 2, backgroundKey(p)).setAlpha(0);
+      bg.setScale(Math.max(WIDTH / bg.width, HEIGHT / bg.height));
+      return bg;
+    });
+    addCandle(this, 80, 700, 1);
+    addCandle(this, 1200, 705, 0.9);
+
+    this.add
+      .text(WIDTH / 2, 38, 'Mystery of the Witches', { fontFamily: FONT, fontSize: '42px', color: '#f1dfb8', fontStyle: 'italic' })
+      .setOrigin(0.5)
+      .setShadow(0, 3, '#000000', 10, true, true);
+    this.add
+      .text(WIDTH / 2, 76, 'Cadını seç', { fontFamily: FONT, fontSize: '20px', color: '#d9c095' })
+      .setOrigin(0.5)
+      .setShadow(0, 2, '#000000', 6, true, true);
+
+    PROFILES.forEach((p, i) => this.cards.push(this.buildCard(p, i)));
+
+    this.desc = this.add
+      .text(WIDTH / 2, 652, '', { fontFamily: FONT, fontSize: '18px', color: '#f1dfb8', align: 'center', wordWrap: { width: 760 } })
+      .setOrigin(0.5)
+      .setShadow(0, 2, '#000000', 6, true, true);
+    this.add
+      .text(WIDTH / 2, 696, '← → seç   ·   Enter ya da karta iki kez dokun: başla', { fontFamily: FONT, fontSize: '15px', color: '#bfa57a' })
+      .setOrigin(0.5)
+      .setShadow(0, 2, '#000000', 4, true, true);
+
+    this.select(this.selected, true);
+
+    this.time.addEvent({
+      delay: STAGE_CYCLE_MS,
+      loop: true,
+      callback: () => {
+        this.cycleStage = (this.cycleStage + 1) % 4;
+        this.showStage(this.cards[this.selected], this.cycleStage);
+      },
     });
 
-    this.add.image(WIDTH / 2, 290, 'parchment_wide').setScale(1.35, 1.05);
-    this.add
-      .text(WIDTH / 2, 215, 'Mystery of the Witches', { fontFamily: FONT, fontSize: '46px', color: INK, fontStyle: 'italic' })
-      .setOrigin(0.5);
-    this.add.text(WIDTH / 2, 268, 'Cadıların Gizemi', { fontFamily: FONT, fontSize: '26px', color: '#5a3416' }).setOrigin(0.5);
-    const prompt = this.add
-      .text(WIDTH / 2, 335, 'Başlamak için Enter’a bas ya da dokun', { fontFamily: FONT, fontSize: '22px', color: INK })
-      .setOrigin(0.5);
-    this.tweens.add({ targets: prompt, alpha: 0.35, duration: 1100, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
-    this.add
-      .text(
-        WIDTH / 2,
-        388,
-        '← → kaydır   ↑ / X döndür   ↓ hızlı düşür   Boşluk bırak   P duraklat',
-        { fontFamily: FONT, fontSize: '16px', color: '#4a2c12' },
-      )
-      .setOrigin(0.5);
+    const kb = this.input.keyboard!;
+    kb.on('keydown-LEFT', () => this.select((this.selected + PROFILES.length - 1) % PROFILES.length));
+    kb.on('keydown-RIGHT', () => this.select((this.selected + 1) % PROFILES.length));
+    kb.on('keydown-ENTER', () => this.start());
+    kb.on('keydown-SPACE', () => this.start());
+    this.input.on('pointerdown', () => sfx.unlock());
 
-    this.add
-      .text(WIDTH / 2, HEIGHT - 24, 'Prototip v0.1 — geçici görseller', { fontFamily: FONT, fontSize: '13px', color: '#8a6a4a' })
-      .setOrigin(0.5);
-
-    const start = () => {
-      sfx.unlock();
-      this.cameras.main.fadeOut(400, 0, 0, 0);
-      this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start('Game'));
-    };
-    this.input.keyboard?.once('keydown-ENTER', start);
-    this.input.keyboard?.once('keydown-SPACE', start);
-    this.input.once('pointerup', start);
     this.cameras.main.fadeIn(500, 0, 0, 0);
+  }
+
+  private buildCard(p: Profile, index: number): Card {
+    const x = CARD_XS[index];
+    const root = this.add.container(x, CARD_Y);
+    const glow = this.add.image(0, 0, 'fx_glow').setTint(p.magic).setBlendMode(Phaser.BlendModes.ADD).setScale(2.4, 3.2).setAlpha(0);
+    const shadow = this.add.rectangle(6, 10, CARD_W + 20, CARD_H + 20, 0x000000, 0.5);
+    const images = [0, 1, 2, 3].map((s) =>
+      this.add.image(0, 0, stageTextureKey(p, s)).setDisplaySize(CARD_W, CARD_H).setAlpha(s === 0 ? 1 : 0),
+    );
+    const frame = this.add.image(0, 0, 'card_frame');
+    const name = this.add
+      .text(0, CARD_H / 2 + 30, p.name, { fontFamily: FONT, fontSize: '26px', color: p.accent, fontStyle: 'italic' })
+      .setOrigin(0.5)
+      .setShadow(0, 2, '#000000', 6, true, true);
+    const epithet = this.add
+      .text(0, CARD_H / 2 + 60, p.epithet, { fontFamily: FONT, fontSize: '15px', color: '#e8d6b0' })
+      .setOrigin(0.5)
+      .setShadow(0, 2, '#000000', 4, true, true);
+    const gems = NORMAL_GEMS.map((g, k) =>
+      this.add.image((k - 2.5) * 30, CARD_H / 2 + 92, gemTextureKey(p, g)).setDisplaySize(26, 26),
+    );
+    const best = loadBest(p);
+    const bestText = this.add
+      .text(0, CARD_H / 2 + 120, best ? `En iyi: ${best}` : 'Henüz oynanmadı', { fontFamily: FONT, fontSize: '14px', color: '#cbb28a' })
+      .setOrigin(0.5)
+      .setShadow(0, 2, '#000000', 4, true, true);
+    root.add([glow, shadow, ...images, frame, name, epithet, ...gems, bestText]);
+
+    const hit = this.add.zone(x, CARD_Y + 60, CARD_W + 40, CARD_H + 160).setInteractive({ useHandCursor: true });
+    hit.on('pointerup', () => {
+      sfx.unlock();
+      if (this.selected === index) this.start();
+      else this.select(index);
+    });
+    return { profile: p, root, glow, images, name };
+  }
+
+  private select(index: number, instant = false) {
+    if (this.starting) return;
+    if (!instant && index !== this.selected) sfx.tick();
+    const prev = this.cards[this.selected];
+    this.selected = index;
+    this.cycleStage = 0;
+
+    this.cards.forEach((c, i) => {
+      const on = i === index;
+      this.tweens.add({ targets: c.root, scale: on ? 1.05 : 0.9, alpha: on ? 1 : 0.6, duration: instant ? 0 : 300, ease: 'Sine.out' });
+      this.tweens.add({ targets: c.glow, alpha: on ? 0.45 : 0, duration: instant ? 0 : 300 });
+      if (!on) this.showStage(c, 0);
+    });
+    if (prev && prev !== this.cards[index]) this.showStage(prev, 0);
+
+    this.bgs.forEach((bg, i) => this.tweens.add({ targets: bg, alpha: i === index ? 1 : 0, duration: instant ? 0 : 600 }));
+    this.desc.setText(this.cards[index].profile.description);
+  }
+
+  private showStage(card: Card, stage: number) {
+    card.images.forEach((img, s) => this.tweens.add({ targets: img, alpha: s <= stage ? 1 : 0, duration: 700, ease: 'Sine.inOut' }));
+  }
+
+  private start() {
+    if (this.starting) return;
+    this.starting = true;
+    sfx.unlock();
+    sfx.magic();
+    const p = this.cards[this.selected].profile;
+    saveProfileId(p.id);
+    this.registry.set('profile', p.id);
+    this.cameras.main.fadeOut(500, 0, 0, 0);
+    this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start('Game'));
   }
 }

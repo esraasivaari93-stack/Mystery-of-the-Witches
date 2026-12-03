@@ -13,8 +13,8 @@ export const CONFIG = {
   /** Yerdeyken hareket/döndürme ile kilit süresi en fazla kaç kez sıfırlanır. */
   maxLockResets: 12,
 
-  /** Silinme animasyonu süresi (ms). */
-  clearMs: 380,
+  /** Silinme süresi (ms): asadan büyü çıkar, taşa ulaşır, taş patlar. */
+  clearMs: 720,
   /** Yığılmada taşların yerçekimi ivmesi (hücre / s²). */
   collapseGravity: 60,
   /** Yığılma sonrası küçük oturma payı (ms). */
@@ -48,4 +48,14 @@ export function gemTypesForLevel(level: number): number {
 export function collapseDurationMs(distance: number): number {
   if (distance <= 0) return 0;
   return Math.sqrt((2 * distance) / CONFIG.collapseGravity) * 1000;
+}
+
+/** Cadının dört aşaması: bu seviyelere ulaşınca bir sonraki aşamaya geçer. */
+export const STAGE_LEVELS = [1, 4, 7, 10] as const;
+
+/** Seviyeye göre cadının aşaması (0..3). */
+export function stageForLevel(level: number): number {
+  let s = 0;
+  for (let i = 0; i < STAGE_LEVELS.length; i++) if (level >= STAGE_LEVELS[i]) s = i;
+  return s;
 }

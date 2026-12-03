@@ -139,3 +139,10 @@ describe('Game', () => {
     expect(g.board.get(bottom, 0)).toBe(Gem.Emerald);
   });
 });
+
+describe('stageForLevel', () => {
+  it('cadı seviye 1, 4, 7 ve 10’da aşama atlar', async () => {
+    const { stageForLevel } = await import('../src/core/config');
+    expect([1, 3, 4, 6, 7, 9, 10, 25].map(stageForLevel)).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
+  });
+});
