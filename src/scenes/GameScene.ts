@@ -3,21 +3,24 @@ import { CONFIG, STAGE_LEVELS, TOTAL_ROWS, stageForLevel } from '../core/config'
 import { Game } from '../core/Game';
 import { ClearedGem, Gem, GameEvent, NORMAL_GEMS } from '../core/types';
 import {
+  AMULET_GEM,
   BOARD_H,
   BOARD_W,
-  BOARD_X,
-  BOARD_Y,
   CELL,
   FONT,
+  FRAME_ORN,
   FRAME_PAD,
+  GAME_MAX_W,
+  GAME_MIN_W,
+  GameLayout,
   HEIGHT,
-  HUD_X,
   INK,
+  PANEL_H,
+  PANEL_W,
   WIDTH,
-  colX,
-  rowY,
+  computeGameLayout,
 } from '../render/layout';
-import { Portrait } from '../render/Portrait';
+import { Witch } from '../render/Witch';
 import {
   Profile,
   backgroundKey,
@@ -30,7 +33,8 @@ import {
   saveBest,
 } from '../render/profiles';
 import { sfx } from '../render/Sfx';
-import { Dialog, coverImage, goTo, makeButton, showDialog } from '../render/ui';
+import { Dialog, goTo, makeButton, showDialog } from '../render/ui';
+import { amuletGemYs, generateWorkshop, workshopLights } from '../render/workshop';
 
 const GEM_SIZE = CELL * 0.94;
 const DAS_DELAY = 170;
@@ -40,6 +44,14 @@ const SWIPE_STEP = 36;
 const BOLT_MS = 250;
 const MAX_BOLTS = 8;
 const STAGE_NAMES = ['Yaşlı Cadı', 'Bilge Cadı', 'Genç Cadı', 'Kudretli Cadı'];
+const PROGRESS_W = PANEL_W - 70;
+
+/** Ekran boyutu değişince sahne yeniden kurulurken oyun durumu korunur. */
+interface GameSceneData {
+  core?: Game;
+  reopen?: 'pause' | 'gameOver';
+  record?: boolean;
+}
 
 interface CollapseAnim {
   fromR: number;
@@ -56,8 +68,10 @@ interface GemFx {
 export class GameScene extends Phaser.Scene {
   private core!: Game;
   private profile!: Profile;
-  private portrait!: Portrait;
+  private L!: GameLayout;
+  private witch!: Witch;
   private layer!: Phaser.GameObjects.Container;
+  private colLight!: Phaser.GameObjects.Image;
   private cells: Phaser.GameObjects.Image[][] = [];
   private pieceImgs: Phaser.GameObjects.Image[] = [];
   private nextImgs: Phaser.GameObjects.Image[] = [];
@@ -67,8 +81,11 @@ export class GameScene extends Phaser.Scene {
   private squash = new Map<number, number>();
   private landSoundPlayed = false;
 
-  private texts!: Record<'score' | 'best' | 'level' | 'stage' | 'progress' | 'stats', Phaser.GameObjects.Text>;
+  private texts!: Record<'score' | 'best' | 'level' | 'stage' | 'progress', Phaser.GameObjects.Text>;
   private progressBar!: Phaser.GameObjects.Rectangle;
+  private shownScore = -1;
+  private lastRecord = false;
+  private resizeTimer = 0;
   /** Açık iletişim kutusu (duraklatma, onay, oyun sonu); açıkken oyun durur. */
   private dialog: Dialog | null = null;
 
@@ -84,48 +101,125 @@ export class GameScene extends Phaser.Scene {
   }
 
   create() {
+    // Bir kez okunur ve temizlenir: veri verilmeden başlatılan sahne eskisini yeniden kullanmasın.
+    const data = (this.sys.settings.data ?? {}) as GameSceneData;
+    this.sys.settings.data = {};
+
+    // Oyun ekranının genişliği pencerenin oranına uyar (yükseklik sabit 720).
+    this.L = computeGameLayout(this.desiredWidth());
+    if (this.scale.width !== this.L.W) this.scale.setGameSize(this.L.W, HEIGHT);
+
     this.profile = getProfile(this.registry.get('profile') ?? loadProfileId());
     // Test kolaylığı: adrese ?seviye=7 eklenirse oyun o seviyeden başlar.
     const startLevel = Math.max(1, Number(new URLSearchParams(location.search).get('seviye')) || 1);
-    this.core = new Game({ startLevel });
+    this.core = data.core ?? new Game({ startLevel });
     this.best = loadBest(this.profile);
+    this.lastRecord = data.record ?? false;
     this.collapse.clear();
     this.squash.clear();
     this.fx.clear();
     this.paused = false;
     this.dialog = null;
+    this.shownScore = -1;
     this.registry.set('transitioning', false);
 
-    const backdrop = this.registry.get('backdrop') ?? loadBackdrop(this.profile);
-    coverImage(this, backgroundKey(this.profile, backdrop));
-    // Oyun alanı öne çıksın diye arka planı hafifçe karart
-    this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 0x000000, 0.3);
-
-    this.portrait = new Portrait(this, this.profile, stageForLevel(this.core.level));
+    this.buildWorkshop();
+    this.witch = new Witch(this, this.profile, stageForLevel(this.core.level), this.L);
     this.buildBoard();
-    this.buildHud();
+    this.buildAmulet();
+    this.buildPanel();
     this.buildMenuButtons();
     this.setupInput();
+    this.watchResize();
 
     this.time.addEvent({ delay: 650, loop: true, callback: () => this.glint() });
-    this.cameras.main.fadeIn(450, 0, 0, 0);
+    if (data.reopen === 'gameOver') this.showGameOver(this.lastRecord);
+    else if (data.reopen === 'pause') this.openPause();
+    else this.cameras.main.fadeIn(450, 0, 0, 0);
+  }
+
+  /** Pencerenin oranına göre oyun ekranının sanal genişliği. */
+  private desiredWidth() {
+    const parent = this.scale.parent as HTMLElement | null;
+    const w = parent?.clientWidth || window.innerWidth;
+    const h = parent?.clientHeight || window.innerHeight;
+    const aspect = w > 0 && h > 0 ? w / h : WIDTH / HEIGHT;
+    return Phaser.Math.Clamp(Math.round(HEIGHT * aspect), GAME_MIN_W, GAME_MAX_W);
+  }
+
+  /** Pencere boyutu değişince yerleşimi oyunu bozmadan yeniden kurar. */
+  private watchResize() {
+    const onResize = () => {
+      window.clearTimeout(this.resizeTimer);
+      this.resizeTimer = window.setTimeout(() => this.relayout(), 220);
+    };
+    window.addEventListener('resize', onResize);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      window.removeEventListener('resize', onResize);
+      window.clearTimeout(this.resizeTimer);
+      // Menü ekranları sabit 1280 genişliğe göre çizilir.
+      this.scale.setGameSize(WIDTH, HEIGHT);
+    });
+  }
+
+  private relayout() {
+    if (!this.sys.isActive() || this.registry.get('transitioning')) return;
+    if (Math.abs(this.desiredWidth() - this.L.W) < 12) return;
+    const reopen = this.core.phase === 'gameOver' ? 'gameOver' : this.dialog || this.paused ? 'pause' : undefined;
+    this.dialog?.close();
+    this.dialog = null;
+    const data: GameSceneData = { core: this.core, reopen, record: this.lastRecord };
+    this.scene.restart(data);
   }
 
   // ------------------------------------------------------------ kurulum
 
-  private buildBoard() {
-    this.add.image(BOARD_X, BOARD_Y, 'cabinet_back').setOrigin(0).setDisplaySize(BOARD_W, BOARD_H);
+  /** Atölye: duvar, raflar, taş zemin; sağdaki pencereden seçilen manzara görünür. */
+  private buildWorkshop() {
+    const L = this.L;
+    const key = generateWorkshop(this, L);
+    const info = workshopLights(L);
+    if (info.window) {
+      const w = info.window;
+      const backdrop = this.registry.get('backdrop') ?? loadBackdrop(this.profile);
+      const view = this.add.image(w.x + w.w / 2, w.y + w.h / 2, backgroundKey(this.profile, backdrop));
+      // Manzaranın ortasından bir kesit; pencere biraz uzaktaymış gibi
+      view.setScale(Math.max(w.w / view.width, w.h / view.height) * 1.6);
+    }
+    this.add.image(0, 0, key).setOrigin(0);
 
-    this.layer = this.add.container(0, 0);
-    const maskShape = this.make.graphics({}, false).fillRect(BOARD_X, BOARD_Y, BOARD_W, BOARD_H);
+    // Fener ve mumların titreyen ışığı
+    for (const [x, y, s] of info.lights) {
+      const glow = this.add.image(x, y, 'fx_glow').setBlendMode(Phaser.BlendModes.ADD).setScale(1.5 * s).setAlpha(0.55).setDepth(1);
+      let phase = Math.random() * 100;
+      const tick = (_t: number, dt: number) => {
+        phase += dt * 0.001;
+        const n = Math.sin(phase * 7.3) * 0.5 + Math.sin(phase * 13.1) * 0.3 + Math.sin(phase * 23.7) * 0.2;
+        glow.setAlpha(0.5 + n * 0.07).setScale(1.5 * s * (1 + n * 0.03));
+      };
+      this.events.on(Phaser.Scenes.Events.UPDATE, tick);
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.events.off(Phaser.Scenes.Events.UPDATE, tick));
+    }
+  }
+
+  private buildBoard() {
+    const L = this.L;
+    this.add.image(L.boardX, L.boardY, 'board_back').setOrigin(0).setDepth(10);
+
+    this.layer = this.add.container(0, 0).setDepth(11);
+    const maskShape = this.make.graphics({}, false).fillRect(L.boardX, L.boardY, BOARD_W, BOARD_H);
     this.layer.setMask(maskShape.createGeometryMask());
+
+    // Düşen üçlünün sütununu izleyen kehribar ışık (taşların altında)
+    this.colLight = this.add.image(0, L.boardY, 'col_light').setOrigin(0.5, 0).setBlendMode(Phaser.BlendModes.ADD).setVisible(false);
+    this.layer.add(this.colLight);
 
     const key0 = gemTextureKey(this.profile, Gem.Amethyst);
     this.cells = [];
     for (let r = 0; r < TOTAL_ROWS; r++) {
       const row: Phaser.GameObjects.Image[] = [];
       for (let c = 0; c < CONFIG.cols; c++) {
-        const img = this.add.image(colX(c), rowY(r), key0).setVisible(false);
+        const img = this.add.image(L.colX(c), L.rowY(r), key0).setVisible(false);
         this.layer.add(img);
         row.push(img);
       }
@@ -175,58 +269,82 @@ export class GameScene extends Phaser.Scene {
       this.fx.set(gem, { shards, cloud, sparks });
     }
 
-    this.add.image(BOARD_X, BOARD_Y, 'cabinet_glass').setOrigin(0).setDisplaySize(BOARD_W, BOARD_H);
     this.add
-      .image(BOARD_X - FRAME_PAD, BOARD_Y - FRAME_PAD, 'cabinet_frame')
+      .image(L.boardX - FRAME_PAD - FRAME_ORN, L.boardY - FRAME_PAD - FRAME_ORN, 'board_frame')
       .setOrigin(0)
-      .setDisplaySize(BOARD_W + FRAME_PAD * 2, BOARD_H + FRAME_PAD * 2);
+      .setDepth(12);
   }
 
-  private buildHud() {
-    const label = (y: number, s: string) =>
-      this.add.text(HUD_X, y, s, { fontFamily: FONT, fontSize: '16px', color: '#6b4422', fontStyle: 'italic' }).setOrigin(0.5);
-    const value = (y: number, size: number) =>
-      this.add.text(HUD_X, y, '0', { fontFamily: FONT, fontSize: `${size}px`, color: INK }).setOrigin(0.5);
+  /** Tahtanın sağında, daldan ince zincirle sarkan tılsım; içinde sıradaki üç taş. */
+  private buildAmulet() {
+    const L = this.L;
+    const chainLen = L.amuletTop - L.hangY;
+    const root = this.add.container(L.amuletX, L.hangY).setDepth(20);
 
-    // Sıradaki parça tepsisi
-    this.add.image(HUD_X, 150, 'parchment_next');
-    label(48, 'Sıradaki');
-    const tray = this.add.graphics();
-    tray.fillStyle(0x3a2412, 0.88).fillRoundedRect(HUD_X - 40, 66, 80, 168, 10);
-    tray.lineStyle(2, 0x9c7038, 0.9).strokeRoundedRect(HUD_X - 40, 66, 80, 168, 10);
-    this.nextImgs = [0, 1, 2].map((i) =>
-      this.add.image(HUD_X, 96 + i * 54, gemTextureKey(this.profile, Gem.Amethyst)).setDisplaySize(50, 50),
+    const chain = this.add.graphics();
+    for (let y = 0; y < chainLen; y += 5) {
+      const across = (y / 5) % 2 === 0;
+      chain.lineStyle(1.6, 0x2a1a08, 0.6).strokeEllipse(0.6, y + 3, across ? 4 : 1.8, 5.5);
+      chain.lineStyle(1, 0xd8b46a, 0.95).strokeEllipse(0, y + 2.5, across ? 4 : 1.8, 5.5);
+    }
+    const frameY = chainLen - 3;
+    const frame = this.add.image(0, frameY, 'amulet_frame').setOrigin(0.5, 0);
+
+    // Küçük "Sıradaki" etiketi
+    const tagY = frameY + 50;
+    const tag = this.add.graphics();
+    tag.fillStyle(0x24150a, 0.92).fillRoundedRect(-36, tagY - 10, 72, 20, 4);
+    tag.lineStyle(1, 0xc9a35a, 0.9).strokeRoundedRect(-36, tagY - 10, 72, 20, 4);
+    const label = this.add
+      .text(0, tagY, 'Sıradaki', { fontFamily: FONT, fontSize: '13px', color: '#efdcb0', fontStyle: 'italic' })
+      .setOrigin(0.5);
+
+    this.nextImgs = amuletGemYs().map((y, i) =>
+      this.add.image(0, frameY + y, gemTextureKey(this.profile, this.core.next[i])).setDisplaySize(AMULET_GEM, AMULET_GEM),
+    );
+    root.add([chain, frame, tag, label, ...this.nextImgs]);
+
+    // Hafif salınım
+    root.setAngle(-0.6);
+    this.tweens.add({ targets: root, angle: 0.6, duration: 2800, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
+  }
+
+  /** Tılsımın altında tek parşömen: puan, en iyi, seviye, evre ve dönüşüm ilerlemesi. */
+  private buildPanel() {
+    const x = this.L.panelX;
+    const top = this.L.panelY - PANEL_H / 2;
+    this.add.image(x, this.L.panelY, 'parchment_panel').setDepth(20);
+    const t = (y: number, size: number, color: string, style = 'normal') =>
+      this.add.text(x, top + y, '', { fontFamily: FONT, fontSize: `${size}px`, color, fontStyle: style }).setOrigin(0.5).setDepth(21);
+
+    t(32, 15, '#6b4422', 'italic').setText('Puan');
+    const score = t(72, 46, INK, '600');
+    const best = t(116, 17, '#4a2a10');
+
+    const orn = this.add.graphics().setDepth(21);
+    orn.lineStyle(1, 0x7a5a2e, 0.75).lineBetween(x - 84, top + 146, x - 10, top + 146).lineBetween(x + 10, top + 146, x + 84, top + 146);
+    orn.fillStyle(0x7a5a2e, 0.85).fillPoints(
+      [new Phaser.Math.Vector2(x, top + 141), new Phaser.Math.Vector2(x + 5, top + 146), new Phaser.Math.Vector2(x, top + 151), new Phaser.Math.Vector2(x - 5, top + 146)],
+      true,
     );
 
-    // Puan
-    this.add.image(HUD_X, 385, 'parchment_small');
-    label(315, 'Puan');
-    const score = value(352, 38);
-    label(398, 'En iyi');
-    const best = value(428, 22);
+    const level = t(176, 25, INK, '600');
+    const stage = t(207, 17, '#5a3414', 'italic');
+    const by = top + 238;
+    this.add.rectangle(x, by, PROGRESS_W, 10, 0x3a2412, 0.28).setStrokeStyle(1, 0x6b4422, 0.8).setDepth(21);
+    this.progressBar = this.add.rectangle(x - PROGRESS_W / 2, by, 0, 8, 0xc77f26, 1).setOrigin(0, 0.5).setDepth(22);
+    const progress = t(264, 15, '#6b4422');
 
-    // Seviye ve cadının aşaması
-    this.add.image(HUD_X, 597, 'parchment_small');
-    label(522, 'Seviye');
-    const level = value(552, 28);
-    const stage = this.add
-      .text(HUD_X, 590, '', { fontFamily: FONT, fontSize: '17px', color: '#4a2a10', fontStyle: 'italic' })
-      .setOrigin(0.5);
-    this.add.rectangle(HUD_X, 615, 180, 8, 0x3a2412, 0.35).setStrokeStyle(1, 0x6b4422, 0.6);
-    this.progressBar = this.add.rectangle(HUD_X - 90, 615, 0, 8, this.profile.magic, 0.95).setOrigin(0, 0.5);
-    const progress = this.add.text(HUD_X, 633, '', { fontFamily: FONT, fontSize: '13px', color: '#6b4422' }).setOrigin(0.5);
-    const stats = this.add.text(HUD_X, 660, '', { fontFamily: FONT, fontSize: '14px', color: INK }).setOrigin(0.5);
-
-    this.texts = { score, best, level, stage, progress, stats };
+    this.texts = { score, best, level, stage, progress };
   }
 
-  /** Sağ üstte oyun içi butonlar. */
+  /** Sağ üstte, alt alta ve eşit genişlikte oyun içi düğmeler. */
   private buildMenuButtons() {
-    const x = 1203;
-    const o = { w: 140, h: 44, size: 16, depth: 60 };
-    makeButton(this, x, 52, 'Duraklat', () => this.openPause(), o);
-    makeButton(this, x, 106, 'Yeniden Başla', () => this.confirmRestart(), o);
-    makeButton(this, x, 160, 'Ana Menü', () => this.confirmMenu(), o);
+    const L = this.L;
+    const o = { w: L.btnW, h: 44, size: 17, depth: 60 };
+    makeButton(this, L.btnX, L.btnYs[0], 'Duraklat', () => this.openPause(), o);
+    makeButton(this, L.btnX, L.btnYs[1], 'Yeniden Başla', () => this.confirmRestart(), o);
+    makeButton(this, L.btnX, L.btnYs[2], 'Ana Menü', () => this.confirmMenu(), o);
   }
 
   private openDialog(title: string, body: string, buttons: Parameters<typeof showDialog>[3]) {
@@ -269,7 +387,7 @@ export class GameScene extends Phaser.Scene {
 
   private restart() {
     this.dialog = null;
-    this.scene.restart();
+    this.scene.restart({});
   }
 
   private setupInput() {
@@ -396,6 +514,7 @@ export class GameScene extends Phaser.Scene {
     switch (e.type) {
       case 'spawn':
         this.landSoundPlayed = false;
+        this.refreshNext();
         break;
       case 'move':
       case 'rotate':
@@ -413,7 +532,7 @@ export class GameScene extends Phaser.Scene {
           const bottom = e.cells[e.cells.length - 1];
           sfx.land(bottom.gem, 1);
           this.cameras.main.shake(70, 0.0025);
-          this.fx.get(bottom.gem)?.cloud.explode(3, colX(bottom.c), rowY(bottom.r) + CELL * 0.4);
+          this.fx.get(bottom.gem)?.cloud.explode(3, this.L.colX(bottom.c), this.L.rowY(bottom.r) + CELL * 0.4);
         }
         break;
       }
@@ -435,12 +554,12 @@ export class GameScene extends Phaser.Scene {
   private onLevelUp(level: number) {
     sfx.magic();
     const stage = stageForLevel(level);
-    if (stage > this.portrait.stage) {
-      this.portrait.transform(stage);
-      this.floatText(BOARD_X + BOARD_W / 2, BOARD_Y + BOARD_H / 2 - 30, STAGE_NAMES[stage], 40, this.profile.accent, 2200);
-      this.floatText(BOARD_X + BOARD_W / 2, BOARD_Y + BOARD_H / 2 + 14, 'Cadın güç kazandı', 20, '#f1dfb8', 2200);
+    if (stage > this.witch.stage) {
+      this.witch.transform(stage);
+      this.floatText(this.L.boardX + BOARD_W / 2, this.L.boardY + BOARD_H / 2 - 30, STAGE_NAMES[stage], 40, this.profile.accent, 2200);
+      this.floatText(this.L.boardX + BOARD_W / 2, this.L.boardY + BOARD_H / 2 + 14, 'Cadın güç kazandı', 20, '#f1dfb8', 2200);
     } else {
-      this.floatText(BOARD_X + BOARD_W / 2, BOARD_Y + BOARD_H / 2, `Seviye ${level}`, 44, '#ffe2a8');
+      this.floatText(this.L.boardX + BOARD_W / 2, this.L.boardY + BOARD_H / 2, `Seviye ${level}`, 44, '#ffe2a8');
     }
   }
 
@@ -450,13 +569,13 @@ export class GameScene extends Phaser.Scene {
    */
   private castSpell(gems: ClearedGem[], chain: number, points: number, witchEye: boolean) {
     const magic = this.profile.magic;
-    const [tx, ty] = this.portrait.tip();
-    this.portrait.cast(Math.min(1 + (chain - 1) * 0.5 + (witchEye ? 1 : 0), 3));
+    const [tx, ty] = this.witch.tip();
+    this.witch.cast(Math.min(1 + (chain - 1) * 0.5 + (witchEye ? 1 : 0), 3));
     if (witchEye) sfx.magic();
 
     // Patlayana kadar taşlar yerinde görünsün (çekirdek onları çoktan sildi).
     const imgs = gems.map((g) => {
-      const img = this.add.image(colX(g.c), rowY(g.r), gemTextureKey(this.profile, g.gem)).setDisplaySize(GEM_SIZE, GEM_SIZE);
+      const img = this.add.image(this.L.colX(g.c), this.L.rowY(g.r), gemTextureKey(this.profile, g.gem)).setDisplaySize(GEM_SIZE, GEM_SIZE);
       this.layer.add(img);
       return img;
     });
@@ -469,7 +588,7 @@ export class GameScene extends Phaser.Scene {
     let soundPlayed = false;
     groups.forEach((group, b) => {
       const first = gems[group[0]];
-      this.flyBolt(tx, ty, colX(first.c), rowY(first.r), b * 28, magic, witchEye ? 1.4 : 1, () => {
+      this.flyBolt(tx, ty, this.L.colX(first.c), this.L.rowY(first.r), b * 28, magic, witchEye ? 1.4 : 1, () => {
         if (!soundPlayed) {
           soundPlayed = true;
           sfx.shatter(gems.length, chain);
@@ -482,13 +601,13 @@ export class GameScene extends Phaser.Scene {
     let sx = 0;
     let sy = 0;
     for (const g of gems) {
-      sx += colX(g.c);
-      sy += rowY(g.r);
+      sx += this.L.colX(g.c);
+      sy += this.L.rowY(g.r);
     }
     const n = Math.max(gems.length, 1);
     this.time.delayedCall(BOLT_MS, () => {
       if (points > 0) this.floatText(sx / n, sy / n, `+${points}`, 22 + Math.min(chain, 5) * 3, '#ffe6a8');
-      if (chain >= 2) this.floatText(BOARD_X + BOARD_W / 2, BOARD_Y + 60, `Zincir ×${chain}`, 30 + chain * 2, this.profile.accent);
+      if (chain >= 2) this.floatText(this.L.boardX + BOARD_W / 2, this.L.boardY + 60, `Zincir ×${chain}`, 30 + chain * 2, this.profile.accent);
     });
   }
 
@@ -552,8 +671,8 @@ export class GameScene extends Phaser.Scene {
 
   /** Taşın patlaması: içten parlama, kırık parçalar, renkli toz bulutu. */
   private burst(g: ClearedGem, img: Phaser.GameObjects.Image) {
-    const x = colX(g.c);
-    const y = rowY(g.r);
+    const x = this.L.colX(g.c);
+    const y = this.L.rowY(g.r);
     const fx = this.fx.get(g.gem);
     const flash = this.add
       .image(x, y, img.texture.key)
@@ -590,23 +709,38 @@ export class GameScene extends Phaser.Scene {
     sfx.gameOver();
     this.cameras.main.shake(400, 0.006);
     const g = this.core;
-    const record = g.score > this.best;
-    if (record) {
+    this.lastRecord = g.score > this.best;
+    if (this.lastRecord) {
       this.best = g.score;
       saveBest(this.profile, g.score);
     }
     // Kısa bir gecikme: son basışlar kazara bir butonu tetiklemesin.
-    this.time.delayedCall(700, () => {
-      this.dialog?.close();
-      this.dialog = showDialog(
-        this,
-        'Dolap taştı',
-        `${record ? 'Yeni rekor!\n' : ''}Puan: ${g.score}\nSeviye ${g.level} · ${g.gemsCleared} taş · en uzun zincir ×${g.bestChain}`,
-        [
-          { label: 'Yeniden Başla', primary: true, keys: ['Enter', 'Space', 'KeyR'], onClick: () => this.restart() },
-          { label: 'Ana Menü', keys: ['KeyM', 'Escape'], onClick: () => this.toMenu() },
-        ],
-      );
+    this.time.delayedCall(700, () => this.showGameOver(this.lastRecord));
+  }
+
+  private showGameOver(record: boolean) {
+    const g = this.core;
+    this.dialog?.close();
+    this.paused = true;
+    this.dialog = showDialog(
+      this,
+      'Dolap taştı',
+      `${record ? 'Yeni rekor!\n' : ''}Puan: ${g.score}\nSeviye ${g.level} · ${g.gemsCleared} taş · en uzun zincir ×${g.bestChain}`,
+      [
+        { label: 'Yeniden Başla', primary: true, keys: ['Enter', 'Space', 'KeyR'], onClick: () => this.restart() },
+        { label: 'Ana Menü', keys: ['KeyM', 'Escape'], onClick: () => this.toMenu() },
+      ],
+    );
+  }
+
+  /** Yeni üçlü düşmeye başlayınca tılsımdaki taşlar yenilenir. */
+  private refreshNext() {
+    this.core.next.forEach((gem, i) => {
+      const img = this.nextImgs[i];
+      img.setTexture(gemTextureKey(this.profile, gem)).setDisplaySize(AMULET_GEM, AMULET_GEM);
+      const s = img.scaleX;
+      img.setAlpha(0).setScale(s * 0.6);
+      this.tweens.add({ targets: img, alpha: 1, scale: s, delay: i * 60, duration: 260, ease: 'Back.out' });
     });
   }
 
@@ -619,7 +753,7 @@ export class GameScene extends Phaser.Scene {
     if (!filled.length) return;
     const [r, c] = filled[Phaser.Math.Between(0, filled.length - 1)];
     const s = this.add
-      .image(colX(c) - CELL * 0.15, rowY(r) - CELL * 0.18, 'fx_glint')
+      .image(this.L.colX(c) - CELL * 0.15, this.L.rowY(r) - CELL * 0.18, 'fx_glint')
       .setBlendMode(Phaser.BlendModes.ADD)
       .setScale(0)
       .setAlpha(0.9);
@@ -649,7 +783,7 @@ export class GameScene extends Phaser.Scene {
           continue;
         }
         const k = r * CONFIG.cols + c;
-        let y = rowY(r);
+        let y = this.L.rowY(r);
         let sx = 1;
         let sy = 1;
 
@@ -660,13 +794,13 @@ export class GameScene extends Phaser.Scene {
           const dist = a.toR - a.fromR;
           const fallen = 0.5 * G * t * t;
           if (fallen < dist) {
-            y = rowY(a.fromR + fallen);
+            y = this.L.rowY(a.fromR + fallen);
           } else {
             const tl = Math.sqrt((2 * dist) / G);
             const p = (t - tl) / 0.12;
             if (p < 1) {
               const b = Math.sin(p * Math.PI) * Math.min(dist, 3) * 0.05;
-              y = rowY(r) - b * CELL;
+              y = this.L.rowY(r) - b * CELL;
               sy = 1 - Math.sin(p * Math.PI) * 0.06;
               sx = 2 - sy;
             } else this.collapse.delete(k);
@@ -685,7 +819,7 @@ export class GameScene extends Phaser.Scene {
           } else this.squash.delete(k);
         }
 
-        this.place(img, gem, colX(c), y, sx, sy);
+        this.place(img, gem, this.L.colX(c), y, sx, sy);
       }
     }
 
@@ -695,30 +829,33 @@ export class GameScene extends Phaser.Scene {
         img.setVisible(false);
         return;
       }
-      this.place(img, p.gems[i], colX(p.col), rowY(p.row + p.progress + i));
+      this.place(img, p.gems[i], this.L.colX(p.col), this.L.rowY(p.row + p.progress + i));
     });
 
-    g.next.forEach((gem, i) => {
-      const img = this.nextImgs[i];
-      const key = gemTextureKey(this.profile, gem);
-      if (img.texture.key !== key) img.setTexture(key).setDisplaySize(50, 50);
-    });
+    // Düşen üçlünün sütunu, üçlüyle birlikte anında kayar
+    if (p) this.colLight.setVisible(true).setX(this.L.colX(p.col));
+    else this.colLight.setVisible(false);
 
-    this.texts.score.setText(String(g.score));
-    this.texts.best.setText(String(Math.max(this.best, g.score)));
-    this.texts.level.setText(String(g.level));
+    if (g.score !== this.shownScore) {
+      if (this.shownScore >= 0 && g.score > this.shownScore) {
+        this.tweens.add({ targets: this.texts.score, scale: { from: 1.1, to: 1 }, duration: 260, ease: 'Quad.out' });
+      }
+      this.shownScore = g.score;
+      this.texts.score.setText(g.score.toLocaleString('tr-TR'));
+    }
+    this.texts.best.setText(`En iyi  ${Math.max(this.best, g.score).toLocaleString('tr-TR')}`);
+    this.texts.level.setText(`Seviye ${g.level}`);
     const stage = stageForLevel(g.level);
     this.texts.stage.setText(`${STAGE_NAMES[stage]} · ${stage + 1}/4`);
     if (stage < STAGE_LEVELS.length - 1) {
       const from = (STAGE_LEVELS[stage] - 1) * CONFIG.gemsPerLevel;
       const to = (STAGE_LEVELS[stage + 1] - 1) * CONFIG.gemsPerLevel;
       const f = Phaser.Math.Clamp((g.gemsCleared - from) / (to - from), 0, 1);
-      this.progressBar.width = 180 * f;
+      this.progressBar.width = PROGRESS_W * f;
       this.texts.progress.setText(`Dönüşüme ${Math.max(0, to - g.gemsCleared)} taş`);
     } else {
-      this.progressBar.width = 180;
+      this.progressBar.width = PROGRESS_W;
       this.texts.progress.setText('Tüm güçler uyandı');
     }
-    this.texts.stats.setText(`${g.gemsCleared} taş · en uzun zincir ×${g.bestChain}`);
   }
 }

@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource/lora": "^5.1.0",
     "phaser": "^3.80.1"
   },
   "devDependencies": {

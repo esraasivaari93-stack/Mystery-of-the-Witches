@@ -29,7 +29,7 @@ export function makeButton(scene: Phaser.Scene, x: number, y: number, label: str
     g.fillStyle(0x000000, 0.45).fillRoundedRect(-w / 2 + 3, -h / 2 + 5, w, h, 12);
     g.fillStyle(fill, 0.96).fillRoundedRect(-w / 2, -h / 2, w, h, 12);
     g.fillStyle(0xffffff, state === 'idle' ? 0.05 : 0.1).fillRoundedRect(-w / 2 + 3, -h / 2 + 3, w - 6, h / 2 - 3, 9);
-    g.lineStyle(2, state === 'idle' ? 0xb08a48 : 0xf0cf84, 1).strokeRoundedRect(-w / 2, -h / 2, w, h, 12);
+    g.lineStyle(1.5, state === 'idle' ? 0xc29a52 : 0xf0cf84, 1).strokeRoundedRect(-w / 2, -h / 2, w, h, 12);
   };
   paint('idle');
 

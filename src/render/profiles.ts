@@ -35,6 +35,9 @@ export interface GemStyle {
 export interface WitchStage {
   /** Görselde asanın ucunun konumu (0..1, görsele göre). Büyü buradan çıkar. */
   tip: [number, number];
+  /** Aşama görselinin boyutu ve dekupe figürün o görselden kesildiği kutu (x0, y0, x1, y1). */
+  src: [number, number];
+  crop: [number, number, number, number];
 }
 
 export interface Backdrop {
@@ -80,7 +83,12 @@ export const PROFILES: Profile[] = [
       { name: 'Meşe Kütüphanesi', file: 'bg2' },
       { name: 'Ay Işığında Huş Ormanı', file: 'bg3' },
     ],
-    stages: [{ tip: [0.88, 0.17] }, { tip: [0.84, 0.14] }, { tip: [0.86, 0.14] }, { tip: [0.86, 0.14] }],
+    stages: [
+      { tip: [0.88, 0.17], src: [440, 887], crop: [0, 53, 440, 885] },
+      { tip: [0.84, 0.14], src: [436, 887], crop: [1, 2, 436, 867] },
+      { tip: [0.86, 0.14], src: [437, 887], crop: [0, 1, 429, 885] },
+      { tip: [0.86, 0.14], src: [440, 887], crop: [4, 0, 439, 867] },
+    ],
   },
   {
     id: 'moon',
@@ -103,7 +111,12 @@ export const PROFILES: Profile[] = [
       { name: 'Hilal Gölü', file: 'bg2' },
       { name: 'Yıldız Gözlemevi', file: 'bg3' },
     ],
-    stages: [{ tip: [0.84, 0.29] }, { tip: [0.17, 0.18] }, { tip: [0.17, 0.15] }, { tip: [0.19, 0.15] }],
+    stages: [
+      { tip: [0.84, 0.29], src: [436, 887], crop: [9, 63, 433, 885] },
+      { tip: [0.17, 0.18], src: [441, 887], crop: [11, 8, 441, 867] },
+      { tip: [0.17, 0.15], src: [441, 887], crop: [0, 0, 441, 886] },
+      { tip: [0.19, 0.15], src: [435, 887], crop: [0, 2, 427, 886] },
+    ],
   },
   {
     id: 'sun',
@@ -126,7 +139,12 @@ export const PROFILES: Profile[] = [
       { name: 'Bakır Demirhane', file: 'bg2' },
       { name: 'Kızıl Simyahane', file: 'bg3' },
     ],
-    stages: [{ tip: [0.87, 0.13] }, { tip: [0.85, 0.12] }, { tip: [0.85, 0.12] }, { tip: [0.85, 0.12] }],
+    stages: [
+      { tip: [0.87, 0.13], src: [441, 887], crop: [0, 56, 436, 840] },
+      { tip: [0.85, 0.12], src: [436, 887], crop: [0, 28, 436, 859] },
+      { tip: [0.85, 0.12], src: [437, 887], crop: [0, 6, 437, 864] },
+      { tip: [0.85, 0.12], src: [439, 887], crop: [0, 0, 437, 866] },
+    ],
   },
 ];
 
@@ -141,6 +159,8 @@ export function gemStyle(profile: Profile, gem: Gem): GemStyle {
 }
 
 export const gemTextureKey = (profile: Profile, gem: Gem) => `gem_${profile.id}_${gemStyle(profile, gem).id}`;
+/** Arka planı ayıklanmış, atölyede ayakta duran cadı ve kedisi. */
+export const figureTextureKey = (profile: Profile, stage: number) => `figure_${profile.id}_${stage + 1}`;
 export const stageTextureKey = (profile: Profile, stage: number) => `witch_${profile.id}_${stage + 1}`;
 export const backgroundKey = (profile: Profile, index: number) => `bg_${profile.id}_${index + 1}`;
 export const backgroundThumbKey = (profile: Profile, index: number) => `bgthumb_${profile.id}_${index + 1}`;

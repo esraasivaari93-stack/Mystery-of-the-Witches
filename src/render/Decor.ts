@@ -1,13 +1,4 @@
 import Phaser from 'phaser';
-import { HEIGHT, WIDTH } from './layout';
-
-/** Arka plan görselini ekrana sığdırır (gerçek görsel farklı ölçüde olabilir). */
-export function addBackground(scene: Phaser.Scene, key = 'bg_cottage') {
-  const bg = scene.add.image(WIDTH / 2, HEIGHT / 2, key);
-  const s = Math.max(WIDTH / bg.width, HEIGHT / bg.height);
-  bg.setScale(s);
-  return bg;
-}
 
 /**
  * Titreyen alevli bir mum ve ortama yaydığı ışık. Mumlar sahnenin tek ışık kaynağı;

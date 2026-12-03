@@ -1,18 +1,9 @@
 import Phaser from 'phaser';
 import { generateGemSet } from '../render/gemArt';
-import {
-  generateBackground,
-  generateCabinet,
-  generateCabinetBack,
-  generateCandle,
-  generateFxTextures,
-  generateGlass,
-  generateParchment,
-  generatePortraitFrame,
-  generateSmoke,
-} from '../render/textures';
-import { BOARD_H, BOARD_W, CARD_H, CARD_PAD, CARD_W, CELL, FONT, FRAME_PAD, HEIGHT, PORTRAIT_H, PORTRAIT_PAD, PORTRAIT_W, WIDTH } from '../render/layout';
-import { PROFILES, backgroundKey, backgroundThumbKey, loadMuted, stageTextureKey } from '../render/profiles';
+import { generateCandle, generateFxTextures, generateParchment, generatePortraitFrame, generateSmoke } from '../render/textures';
+import { generateAmulet, generateBoardTextures } from '../render/workshop';
+import { CARD_H, CARD_PAD, CARD_W, FONT, HEIGHT, PANEL_H, PANEL_W, WIDTH } from '../render/layout';
+import { PROFILES, backgroundKey, backgroundThumbKey, figureTextureKey, loadMuted, stageTextureKey } from '../render/profiles';
 import { sfx } from '../render/Sfx';
 
 interface Manifest {
@@ -34,7 +25,10 @@ export class BootScene extends Phaser.Scene {
     this.load.on('progress', (v: number) => (bar.width = 300 * v));
 
     for (const p of PROFILES) {
-      for (let s = 0; s < 4; s++) this.load.image(stageTextureKey(p, s), `assets/profiles/${p.id}/stage${s + 1}.webp`);
+      for (let s = 0; s < 4; s++) {
+        this.load.image(stageTextureKey(p, s), `assets/profiles/${p.id}/stage${s + 1}.webp`);
+        this.load.image(figureTextureKey(p, s), `assets/profiles/${p.id}/figure${s + 1}.webp`);
+      }
       p.backdrops.forEach((b, i) => {
         this.load.image(backgroundKey(p, i), `assets/profiles/${p.id}/${b.file}.jpg`);
         this.load.image(backgroundThumbKey(p, i), `assets/profiles/${p.id}/${b.file}_thumb.jpg`);
@@ -45,6 +39,14 @@ export class BootScene extends Phaser.Scene {
   }
 
   create() {
+    // Yazı tipi yüklenmeden metin çizilirse yedek yazı tipiyle ölçülür; önce onu bekle.
+    const fonts = ['400 20px Lora', 'italic 400 20px Lora', '600 20px Lora'];
+    Promise.all(fonts.map((f) => document.fonts.load(f, 'Sıradaki ğüşiöçİ')))
+      .catch(() => undefined)
+      .then(() => this.loadManifestImages());
+  }
+
+  private loadManifestImages() {
     const manifest = (this.cache.json.get('manifest') ?? {}) as Manifest;
     const images = Object.entries(manifest.images ?? {});
     if (images.length === 0) {
@@ -61,11 +63,9 @@ export class BootScene extends Phaser.Scene {
     for (const p of PROFILES) generateGemSet(this, p);
     generateFxTextures(this);
     generateSmoke(this);
-    generateBackground(this, 'bg_cottage', WIDTH, HEIGHT);
-    generateCabinet(this, 'cabinet_frame', BOARD_W, BOARD_H, FRAME_PAD);
-    generateCabinetBack(this, 'cabinet_back', BOARD_W, BOARD_H, CELL);
-    generateGlass(this, 'cabinet_glass', BOARD_W, BOARD_H);
-    generatePortraitFrame(this, 'portrait_frame', PORTRAIT_W, PORTRAIT_H, PORTRAIT_PAD);
+    generateBoardTextures(this);
+    generateAmulet(this);
+    generateParchment(this, 'parchment_panel', PANEL_W, PANEL_H);
     generatePortraitFrame(this, 'card_frame', CARD_W, CARD_H, CARD_PAD);
     generateParchment(this, 'parchment_next', 250, 250);
     generateParchment(this, 'parchment_small', 250, 190);

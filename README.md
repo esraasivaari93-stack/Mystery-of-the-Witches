@@ -29,12 +29,29 @@ Ana menü (Oyna · Nasıl Oynanır · Ses) → cadı seçimi → arka plan seçi
 Oyunda sağ üstte **Duraklat**, **Yeniden Başla** ve **Ana Menü** butonları var (klavyede P / R / M);
 yeniden başlatma ve menüye dönüş onay ister.
 
+### Oyun ekranı: cadının atölyesi
+
+- Sonbahar temalı, kehribar ışıklı bir atölye: taş duvar, ahşap raflar, iksir şişeleri, taş zemin.
+  Hepsi kodla çizilir (`src/render/workshop.ts`). Sağ duvardaki pencereden seçilen arka plan görünür.
+- Cadı ve kedisi çerçevesiz, doğrudan atölyenin zemininde durur; ayaklarının altında temas gölgesi vardır.
+- Tahta: mat koyu kahverengi zemin, ince ızgara, köşe süslü ince altın çerçeve. Düşen üçlünün sütunu
+  hafif kehribar ışıkla aydınlanır ve üçlüyle birlikte kayar.
+- Tahtanın sağında daldan zincirle sarkan **Sıradaki** tılsımı, altında puan / en iyi / seviye /
+  cadı evresi / dönüşüme kalan taş ve ilerleme çubuğu olan parşömen.
+- Ekran oranına uyum: oyun ekranının genişliği 4:3 ile 16:9 arasında değişir (960–1280 sanal piksel).
+  Dar ekranda önce dekor alanı daralır ve pencere gizlenir; tahta, hücreler, tılsım, panel ve düğmeler
+  aynı boyda kalır. Pencere oyun sırasında yeniden boyutlanırsa oyun kaldığı yerden sürer.
+- Yazı tipi: Lora (Türkçe karakter desteği olan serif; `@fontsource/lora` ile pakete dahil).
+
 ## Cadılar (profiller)
 
 Üç cadı var: **Orman**, **Ay** ve **Güneş Cadısı**. Her birinin kendi 3 arka planı,
 kendi taş takımı ve büyü rengi var. Cadı yaşlı başlar, seviye 4, 7 ve 10'da bir sonraki aşamaya dönüşür.
 
 - Cadı görselleri: `public/assets/profiles/<profil>/stage1..4.webp` (orijinal görseller `art/source/` içinde)
+- Oyun ekranındaki dekupe cadı + kedi figürleri: `figure1..4.webp`. Aşama görsellerinden arka planı
+  ayıklanarak üretilir (`tools/make_figures.py`; maskeler BiRefNet ve IS-Net modelleriyle çıkarıldı,
+  modellerin kopardığı asa parçaları betikte elle tamamlanır).
 - Arka planlar (her cadıya 3 tane, oyuncu seçer; seçim cadı başına hatırlanır): `public/assets/profiles/<profil>/bg1..3.jpg`
   - Orman: Eğrelti Serası, Meşe Kütüphanesi, Ay Işığında Huş Ormanı
   - Ay: Ametist Mağarası, Hilal Gölü, Yıldız Gözlemevi
@@ -49,7 +66,7 @@ eklenirse oyun o seviyeden başlar. Bunlar dönüşümleri hızlıca denemek iç
 ```
 src/core/     Saf oyun mantığı (ızgara, eşleşme, zincir, puan). Görüntüden bağımsız, testli.
 src/render/   Geçici çizimler, mumlar, sesler, yerleşim ölçüleri.
-src/scenes/   Phaser sahneleri: Boot (görsel yükleme), Menu, Game.
+src/scenes/   Phaser sahneleri: Boot, Title (ana menü), Select (cadı), Backdrop (arka plan), Game.
 tests/        Mantık testleri (Vitest).
 public/assets Gerçek görseller ve manifest.json.
 ```
