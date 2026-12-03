@@ -1,6 +1,5 @@
 import Phaser from 'phaser';
 import { NORMAL_GEMS } from '../core/types';
-import { addCandle } from '../render/Decor';
 import { CARD_H, CARD_W, FONT, HEIGHT, WIDTH } from '../render/layout';
 import {
   PROFILES,
@@ -8,12 +7,14 @@ import {
   backgroundKey,
   gemTextureKey,
   getProfile,
+  loadBackdrop,
   loadBest,
   loadProfileId,
   saveProfileId,
   stageTextureKey,
 } from '../render/profiles';
 import { sfx } from '../render/Sfx';
+import { goTo, makeButton } from '../render/ui';
 
 interface Card {
   profile: Profile;
@@ -27,8 +28,8 @@ const CARD_Y = 292;
 const CARD_XS = [340, 640, 940];
 const STAGE_CYCLE_MS = 1700;
 
-/** Ana menü: cadı (profil) seçimi. */
-export class MenuScene extends Phaser.Scene {
+/** Cadı (profil) seçimi. Ardından arka plan seçimine geçilir. */
+export class SelectScene extends Phaser.Scene {
   private cards: Card[] = [];
   private selected = 0;
   private bgs: Phaser.GameObjects.Image[] = [];
@@ -37,7 +38,7 @@ export class MenuScene extends Phaser.Scene {
   private starting = false;
 
   constructor() {
-    super('Menu');
+    super('Select');
   }
 
   create() {
@@ -46,30 +47,26 @@ export class MenuScene extends Phaser.Scene {
     this.selected = Math.max(0, PROFILES.indexOf(getProfile(loadProfileId())));
 
     this.bgs = PROFILES.map((p) => {
-      const bg = this.add.image(WIDTH / 2, HEIGHT / 2, backgroundKey(p)).setAlpha(0);
+      const bg = this.add.image(WIDTH / 2, HEIGHT / 2, backgroundKey(p, loadBackdrop(p))).setAlpha(0);
       bg.setScale(Math.max(WIDTH / bg.width, HEIGHT / bg.height));
       return bg;
     });
-    addCandle(this, 80, 700, 1);
-    addCandle(this, 1200, 705, 0.9);
+    // Kartların okunması için arka planı hafifçe karart
+    this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 0x000000, 0.3);
 
     this.add
-      .text(WIDTH / 2, 38, 'Mystery of the Witches', { fontFamily: FONT, fontSize: '42px', color: '#f1dfb8', fontStyle: 'italic' })
+      .text(WIDTH / 2, 50, 'Cadını Seç', { fontFamily: FONT, fontSize: '44px', color: '#f1dfb8', fontStyle: 'italic' })
       .setOrigin(0.5)
       .setShadow(0, 3, '#000000', 10, true, true);
-    this.add
-      .text(WIDTH / 2, 76, 'Cadını seç', { fontFamily: FONT, fontSize: '20px', color: '#d9c095' })
-      .setOrigin(0.5)
-      .setShadow(0, 2, '#000000', 6, true, true);
 
     PROFILES.forEach((p, i) => this.cards.push(this.buildCard(p, i)));
 
     this.desc = this.add
-      .text(WIDTH / 2, 652, '', { fontFamily: FONT, fontSize: '18px', color: '#f1dfb8', align: 'center', wordWrap: { width: 760 } })
+      .text(WIDTH / 2, 652, '', { fontFamily: FONT, fontSize: '18px', color: '#f1dfb8', align: 'center', wordWrap: { width: 700 } })
       .setOrigin(0.5)
       .setShadow(0, 2, '#000000', 6, true, true);
     this.add
-      .text(WIDTH / 2, 696, '← → seç   ·   Enter ya da karta iki kez dokun: başla', { fontFamily: FONT, fontSize: '15px', color: '#bfa57a' })
+      .text(WIDTH / 2, 698, '← → seç   ·   Enter: devam   ·   Esc: geri', { fontFamily: FONT, fontSize: '15px', color: '#cdb487' })
       .setOrigin(0.5)
       .setShadow(0, 2, '#000000', 4, true, true);
 
@@ -89,6 +86,10 @@ export class MenuScene extends Phaser.Scene {
     kb.on('keydown-RIGHT', () => this.select((this.selected + 1) % PROFILES.length));
     kb.on('keydown-ENTER', () => this.start());
     kb.on('keydown-SPACE', () => this.start());
+    kb.on('keydown-ESC', () => goTo(this, 'Title'));
+
+    makeButton(this, 120, 660, '← Ana Menü', () => goTo(this, 'Title'), { w: 190, h: 48, size: 19, depth: 2 });
+    makeButton(this, WIDTH - 120, 660, 'Devam →', () => this.start(), { w: 190, h: 48, size: 19, primary: true, depth: 2 });
     this.input.on('pointerdown', () => sfx.unlock());
 
     this.cameras.main.fadeIn(500, 0, 0, 0);
@@ -157,11 +158,9 @@ export class MenuScene extends Phaser.Scene {
     if (this.starting) return;
     this.starting = true;
     sfx.unlock();
-    sfx.magic();
     const p = this.cards[this.selected].profile;
     saveProfileId(p.id);
     this.registry.set('profile', p.id);
-    this.cameras.main.fadeOut(500, 0, 0, 0);
-    this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start('Game'));
+    goTo(this, 'Backdrop');
   }
 }

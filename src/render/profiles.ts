@@ -37,6 +37,12 @@ export interface WitchStage {
   tip: [number, number];
 }
 
+export interface Backdrop {
+  name: string;
+  /** public/assets/profiles/<profil>/ altındaki dosya adı (uzantısız). */
+  file: string;
+}
+
 export interface Profile {
   id: 'forest' | 'moon' | 'sun';
   name: string;
@@ -49,6 +55,7 @@ export interface Profile {
   gems: [GemStyle, GemStyle, GemStyle, GemStyle, GemStyle, GemStyle];
   witchEye: GemStyle;
   stages: [WitchStage, WitchStage, WitchStage, WitchStage];
+  backdrops: [Backdrop, Backdrop, Backdrop];
 }
 
 export const PROFILES: Profile[] = [
@@ -68,6 +75,11 @@ export const PROFILES: Profile[] = [
       { id: 'jet', name: 'Kara Kehribar', shape: 'shard', base: '#24201c', light: '#9c9284', dark: '#000000', particle: 0x7a6e60 },
     ],
     witchEye: { id: 'eye', name: 'Cadı Gözü', shape: 'eye', base: '#d6ecd0', light: '#ffffff', dark: '#3b4a38', particle: 0xc8ffb0 },
+    backdrops: [
+      { name: 'Eğrelti Serası', file: 'bg1' },
+      { name: 'Meşe Kütüphanesi', file: 'bg2' },
+      { name: 'Ay Işığında Huş Ormanı', file: 'bg3' },
+    ],
     stages: [{ tip: [0.88, 0.17] }, { tip: [0.84, 0.14] }, { tip: [0.86, 0.14] }, { tip: [0.86, 0.14] }],
   },
   {
@@ -86,6 +98,11 @@ export const PROFILES: Profile[] = [
       { id: 'obsidian', name: 'Obsidyen', shape: 'shard', base: '#1d1c26', light: '#9a9ab4', dark: '#000000', particle: 0x6d6d88 },
     ],
     witchEye: { id: 'eye', name: 'Cadı Gözü', shape: 'eye', base: '#e0d4f0', light: '#ffffff', dark: '#3e3458', particle: 0xe0c0ff },
+    backdrops: [
+      { name: 'Ametist Mağarası', file: 'bg1' },
+      { name: 'Hilal Gölü', file: 'bg2' },
+      { name: 'Yıldız Gözlemevi', file: 'bg3' },
+    ],
     stages: [{ tip: [0.84, 0.29] }, { tip: [0.17, 0.18] }, { tip: [0.17, 0.15] }, { tip: [0.19, 0.15] }],
   },
   {
@@ -104,6 +121,11 @@ export const PROFILES: Profile[] = [
       { id: 'tanzanite', name: 'Tanzanit', shape: 'teardrop', base: '#6a4ac8', light: '#c8b4ff', dark: '#1c0e4a', particle: 0x9a7cff },
     ],
     witchEye: { id: 'eye', name: 'Cadı Gözü', shape: 'eye', base: '#f4ead0', light: '#ffffff', dark: '#5a4a28', particle: 0xffe6a0 },
+    backdrops: [
+      { name: 'Nar Bahçesi', file: 'bg1' },
+      { name: 'Bakır Demirhane', file: 'bg2' },
+      { name: 'Kızıl Simyahane', file: 'bg3' },
+    ],
     stages: [{ tip: [0.87, 0.13] }, { tip: [0.85, 0.12] }, { tip: [0.85, 0.12] }, { tip: [0.85, 0.12] }],
   },
 ];
@@ -120,7 +142,8 @@ export function gemStyle(profile: Profile, gem: Gem): GemStyle {
 
 export const gemTextureKey = (profile: Profile, gem: Gem) => `gem_${profile.id}_${gemStyle(profile, gem).id}`;
 export const stageTextureKey = (profile: Profile, stage: number) => `witch_${profile.id}_${stage + 1}`;
-export const backgroundKey = (profile: Profile) => `bg_${profile.id}`;
+export const backgroundKey = (profile: Profile, index: number) => `bg_${profile.id}_${index + 1}`;
+export const backgroundThumbKey = (profile: Profile, index: number) => `bgthumb_${profile.id}_${index + 1}`;
 
 // ---------------------------------------------------------------- kalıcı tercihler
 
@@ -153,6 +176,39 @@ export function loadBest(profile: Profile): number {
 export function saveBest(profile: Profile, v: number) {
   try {
     localStorage.setItem(`motw_best_${profile.id}`, String(v));
+  } catch {
+    /* depolama kapalı olabilir */
+  }
+}
+
+export function loadBackdrop(profile: Profile): number {
+  try {
+    const v = Number(localStorage.getItem(`motw_bg_${profile.id}`));
+    return v >= 0 && v < profile.backdrops.length ? v : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveBackdrop(profile: Profile, index: number) {
+  try {
+    localStorage.setItem(`motw_bg_${profile.id}`, String(index));
+  } catch {
+    /* depolama kapalı olabilir */
+  }
+}
+
+export function loadMuted(): boolean {
+  try {
+    return localStorage.getItem('motw_muted') === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveMuted(v: boolean) {
+  try {
+    localStorage.setItem('motw_muted', v ? '1' : '0');
   } catch {
     /* depolama kapalı olabilir */
   }

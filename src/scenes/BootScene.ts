@@ -12,7 +12,8 @@ import {
   generateSmoke,
 } from '../render/textures';
 import { BOARD_H, BOARD_W, CARD_H, CARD_PAD, CARD_W, CELL, FONT, FRAME_PAD, HEIGHT, PORTRAIT_H, PORTRAIT_PAD, PORTRAIT_W, WIDTH } from '../render/layout';
-import { PROFILES, backgroundKey, stageTextureKey } from '../render/profiles';
+import { PROFILES, backgroundKey, backgroundThumbKey, loadMuted, stageTextureKey } from '../render/profiles';
+import { sfx } from '../render/Sfx';
 
 interface Manifest {
   images?: Record<string, string>;
@@ -34,7 +35,10 @@ export class BootScene extends Phaser.Scene {
 
     for (const p of PROFILES) {
       for (let s = 0; s < 4; s++) this.load.image(stageTextureKey(p, s), `assets/profiles/${p.id}/stage${s + 1}.webp`);
-      this.load.image(backgroundKey(p), `assets/profiles/${p.id}/background.jpg`);
+      p.backdrops.forEach((b, i) => {
+        this.load.image(backgroundKey(p, i), `assets/profiles/${p.id}/${b.file}.jpg`);
+        this.load.image(backgroundThumbKey(p, i), `assets/profiles/${p.id}/${b.file}_thumb.jpg`);
+      });
     }
     this.load.json('manifest', 'assets/manifest.json');
     this.load.on('loaderror', (f: Phaser.Loader.File) => console.warn('Görsel yüklenemedi:', f.src));
@@ -68,6 +72,7 @@ export class BootScene extends Phaser.Scene {
     generateParchment(this, 'parchment_wide', 460, 300);
     generateParchment(this, 'parchment_card', 250, 120);
     generateCandle(this);
-    this.scene.start('Menu');
+    sfx.muted = loadMuted();
+    this.scene.start('Title');
   }
 }

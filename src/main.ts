@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
 import { BootScene } from './scenes/BootScene';
-import { MenuScene } from './scenes/MenuScene';
+import { SelectScene } from './scenes/SelectScene';
+import { TitleScene } from './scenes/TitleScene';
+import { BackdropScene } from './scenes/BackdropScene';
 import { GameScene } from './scenes/GameScene';
 import { HEIGHT, WIDTH } from './render/layout';
 
@@ -12,5 +14,5 @@ new Phaser.Game({
   backgroundColor: '#0b0806',
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   render: { antialias: true },
-  scene: [BootScene, MenuScene, GameScene],
+  scene: [BootScene, TitleScene, SelectScene, BackdropScene, GameScene],
 });

@@ -2,7 +2,6 @@ import Phaser from 'phaser';
 import { CONFIG, STAGE_LEVELS, TOTAL_ROWS, stageForLevel } from '../core/config';
 import { Game } from '../core/Game';
 import { ClearedGem, Gem, GameEvent, NORMAL_GEMS } from '../core/types';
-import { addBackground, addCandle } from '../render/Decor';
 import {
   BOARD_H,
   BOARD_W,
@@ -22,6 +21,7 @@ import { Portrait } from '../render/Portrait';
 import {
   Profile,
   backgroundKey,
+  loadBackdrop,
   gemStyle,
   gemTextureKey,
   getProfile,
@@ -30,6 +30,7 @@ import {
   saveBest,
 } from '../render/profiles';
 import { sfx } from '../render/Sfx';
+import { Dialog, coverImage, goTo, makeButton, showDialog } from '../render/ui';
 
 const GEM_SIZE = CELL * 0.94;
 const DAS_DELAY = 170;
@@ -68,16 +69,13 @@ export class GameScene extends Phaser.Scene {
 
   private texts!: Record<'score' | 'best' | 'level' | 'stage' | 'progress' | 'stats', Phaser.GameObjects.Text>;
   private progressBar!: Phaser.GameObjects.Rectangle;
-  private overlay!: Phaser.GameObjects.Container;
-  private overlayTitle!: Phaser.GameObjects.Text;
-  private overlayBody!: Phaser.GameObjects.Text;
+  /** Açık iletişim kutusu (duraklatma, onay, oyun sonu); açıkken oyun durur. */
+  private dialog: Dialog | null = null;
 
   private keys!: Record<'left' | 'right' | 'down', Phaser.Input.Keyboard.Key>;
   private dasDir = 0;
   private dasTimer = 0;
   private paused = false;
-  /** Oyun sonu ekranı görünene kadar yeniden başlatma kapalı (kazara basışlara karşı). */
-  private canRestart = false;
   private best = 0;
   private touch = { active: false, startX: 0, startY: 0, lastX: 0, time: 0, moved: false };
 
@@ -95,15 +93,18 @@ export class GameScene extends Phaser.Scene {
     this.squash.clear();
     this.fx.clear();
     this.paused = false;
-    this.canRestart = false;
+    this.dialog = null;
+    this.registry.set('transitioning', false);
 
-    addBackground(this, backgroundKey(this.profile));
-    addCandle(this, 1215, 712, 0.8);
+    const backdrop = this.registry.get('backdrop') ?? loadBackdrop(this.profile);
+    coverImage(this, backgroundKey(this.profile, backdrop));
+    // Oyun alanı öne çıksın diye arka planı hafifçe karart
+    this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 0x000000, 0.3);
 
     this.portrait = new Portrait(this, this.profile, stageForLevel(this.core.level));
     this.buildBoard();
     this.buildHud();
-    this.buildOverlay();
+    this.buildMenuButtons();
     this.setupInput();
 
     this.time.addEvent({ delay: 650, loop: true, callback: () => this.glint() });
@@ -219,23 +220,56 @@ export class GameScene extends Phaser.Scene {
     this.texts = { score, best, level, stage, progress, stats };
   }
 
-  private buildOverlay() {
-    const dim = this.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 0x000000, 0.6);
-    const sheet = this.add.image(WIDTH / 2, HEIGHT / 2, 'parchment_wide').setScale(1.1);
-    this.overlayTitle = this.add
-      .text(WIDTH / 2, HEIGHT / 2 - 105, '', { fontFamily: FONT, fontSize: '40px', color: INK, fontStyle: 'italic' })
-      .setOrigin(0.5);
-    this.overlayBody = this.add
-      .text(WIDTH / 2, HEIGHT / 2 + 25, '', { fontFamily: FONT, fontSize: '20px', color: INK, align: 'center', lineSpacing: 8 })
-      .setOrigin(0.5);
-    this.overlay = this.add.container(0, 0, [dim, sheet, this.overlayTitle, this.overlayBody]).setDepth(100).setVisible(false);
+  /** Sağ üstte oyun içi butonlar. */
+  private buildMenuButtons() {
+    const x = 1203;
+    const o = { w: 140, h: 44, size: 16, depth: 60 };
+    makeButton(this, x, 52, 'Duraklat', () => this.openPause(), o);
+    makeButton(this, x, 106, 'Yeniden Başla', () => this.confirmRestart(), o);
+    makeButton(this, x, 160, 'Ana Menü', () => this.confirmMenu(), o);
   }
 
-  private showOverlay(title: string, body: string) {
-    this.overlayTitle.setText(title);
-    this.overlayBody.setText(body);
-    this.overlay.setVisible(true).setAlpha(0);
-    this.tweens.add({ targets: this.overlay, alpha: 1, duration: 300 });
+  private openDialog(title: string, body: string, buttons: Parameters<typeof showDialog>[3]) {
+    this.paused = true;
+    this.core.setSoftDrop(false);
+    this.dialog = showDialog(this, title, body, buttons);
+  }
+
+  private resume() {
+    this.dialog = null;
+    if (this.core.phase !== 'gameOver') this.paused = false;
+  }
+
+  private openPause() {
+    if (this.dialog || this.core.phase === 'gameOver') return;
+    this.openDialog('Duraklatıldı', 'Cadın seni bekliyor.', [
+      { label: 'Devam', primary: true, keys: ['Enter', 'KeyP', 'Escape', 'Space'], onClick: () => this.resume() },
+      { label: 'Yeniden Başla', keys: ['KeyR'], onClick: () => this.restart() },
+      { label: 'Ana Menü', keys: ['KeyM'], onClick: () => this.toMenu() },
+    ]);
+  }
+
+  private confirmRestart() {
+    if (this.dialog) return;
+    if (this.core.phase === 'gameOver') return this.restart();
+    this.openDialog('Yeniden başlatılsın mı?', 'Bu oyundaki puanın kaybolacak.', [
+      { label: 'Yeniden Başla', primary: true, keys: ['Enter'], onClick: () => this.restart() },
+      { label: 'Vazgeç', keys: ['Escape'], onClick: () => this.resume() },
+    ]);
+  }
+
+  private confirmMenu() {
+    if (this.dialog) return;
+    if (this.core.phase === 'gameOver') return this.toMenu();
+    this.openDialog('Ana menüye dönülsün mü?', 'Bu oyundaki puanın kaybolacak.', [
+      { label: 'Ana Menü', primary: true, keys: ['Enter'], onClick: () => this.toMenu() },
+      { label: 'Vazgeç', keys: ['Escape'], onClick: () => this.resume() },
+    ]);
+  }
+
+  private restart() {
+    this.dialog = null;
+    this.scene.restart();
   }
 
   private setupInput() {
@@ -247,8 +281,13 @@ export class GameScene extends Phaser.Scene {
     kb.on('keydown', onKey);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => kb.off('keydown', onKey));
 
-    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[]) => {
       sfx.unlock();
+      // Buton ya da iletişim kutusu üzerindeki dokunuşlar oyunu yönetmez.
+      if (over.length > 0 || this.dialog) {
+        this.touch.active = false;
+        return;
+      }
       this.touch = { active: true, startX: p.x, startY: p.y, lastX: p.x, time: p.downTime, moved: false };
     });
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
@@ -269,14 +308,7 @@ export class GameScene extends Phaser.Scene {
       if (!t.active) return;
       t.active = false;
       this.core.setSoftDrop(false);
-      if (this.core.phase === 'gameOver') {
-        if (this.canRestart) this.scene.restart();
-        return;
-      }
-      if (this.paused) {
-        this.togglePause();
-        return;
-      }
+      if (this.paused || this.core.phase === 'gameOver') return;
       const dx = p.x - t.startX;
       const dy = p.y - t.startY;
       const dt = p.upTime - t.time;
@@ -298,21 +330,19 @@ export class GameScene extends Phaser.Scene {
   /** Tekil eylemler olayla işlenir; tek karede basılıp bırakılan tuşlar da kaçmaz. */
   private onKeyDown(e: KeyboardEvent) {
     sfx.unlock();
-    if (this.core.phase === 'gameOver') {
-      if (!this.canRestart) return;
-      if (e.code === 'Enter' || e.code === 'Space') this.scene.restart();
-      if (e.code === 'KeyM') this.toMenu();
-      return;
-    }
-    if (e.code === 'KeyP' || e.code === 'Escape') {
-      if (!e.repeat) this.togglePause();
-      return;
-    }
-    if (this.paused) {
-      if (e.code === 'KeyM') this.toMenu();
-      return;
-    }
+    // İletişim kutusu açıkken tuşları o yönetir; basılı tutma tekrarlarını DAS yönetir.
+    if (this.dialog || this.paused || this.core.phase === 'gameOver' || e.repeat) return;
     switch (e.code) {
+      case 'KeyP':
+      case 'Escape':
+        this.openPause();
+        return;
+      case 'KeyR':
+        this.confirmRestart();
+        return;
+      case 'KeyM':
+        this.confirmMenu();
+        return;
       case 'ArrowLeft':
       case 'ArrowRight': {
         if (e.repeat) return;
@@ -355,16 +385,9 @@ export class GameScene extends Phaser.Scene {
     if (!this.touch.active) this.core.setSoftDrop(k.down.isDown);
   }
 
-  private togglePause() {
-    if (this.core.phase === 'gameOver') return;
-    this.paused = !this.paused;
-    if (this.paused) this.showOverlay('Duraklatıldı', 'Devam etmek için P’ye bas ya da dokun\n\nM: ana menü');
-    else this.overlay.setVisible(false);
-  }
-
   private toMenu() {
-    this.cameras.main.fadeOut(350, 0, 0, 0);
-    this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => this.scene.start('Menu'));
+    this.dialog = null;
+    goTo(this, 'Title', 350);
   }
 
   // ------------------------------------------------------------ olaylar
@@ -572,11 +595,17 @@ export class GameScene extends Phaser.Scene {
       this.best = g.score;
       saveBest(this.profile, g.score);
     }
-    this.time.delayedCall(600, () => {
-      this.canRestart = true;
-      this.showOverlay(
+    // Kısa bir gecikme: son basışlar kazara bir butonu tetiklemesin.
+    this.time.delayedCall(700, () => {
+      this.dialog?.close();
+      this.dialog = showDialog(
+        this,
         'Dolap taştı',
-        `${record ? 'Yeni rekor!\n' : ''}Puan: ${g.score}\nSeviye ${g.level} · ${g.gemsCleared} taş · en uzun zincir ×${g.bestChain}\n\nEnter ya da dokun: yeniden başla\nM: ana menü`,
+        `${record ? 'Yeni rekor!\n' : ''}Puan: ${g.score}\nSeviye ${g.level} · ${g.gemsCleared} taş · en uzun zincir ×${g.bestChain}`,
+        [
+          { label: 'Yeniden Başla', primary: true, keys: ['Enter', 'Space', 'KeyR'], onClick: () => this.restart() },
+          { label: 'Ana Menü', keys: ['KeyM', 'Escape'], onClick: () => this.toMenu() },
+        ],
       );
     });
   }
