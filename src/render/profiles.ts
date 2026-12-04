@@ -160,7 +160,6 @@ export function gemStyle(profile: Profile, gem: Gem): GemStyle {
 
 export const gemTextureKey = (profile: Profile, gem: Gem) => `gem_${profile.id}_${gemStyle(profile, gem).id}`;
 /** Arka planı ayıklanmış, atölyede ayakta duran cadı ve kedisi. */
-export const figureTextureKey = (profile: Profile, stage: number) => `figure_${profile.id}_${stage + 1}`;
 export const stageTextureKey = (profile: Profile, stage: number) => `witch_${profile.id}_${stage + 1}`;
 export const backgroundKey = (profile: Profile, index: number) => `bg_${profile.id}_${index + 1}`;
 export const backgroundThumbKey = (profile: Profile, index: number) => `bgthumb_${profile.id}_${index + 1}`;

@@ -19,7 +19,9 @@ import {
   FLASK_W,
   WIDTH,
   computeGameLayout,
+  mirrorLayout,
 } from '../render/layout';
+import { Cat } from '../render/Cat';
 import { Witch } from '../render/Witch';
 import {
   Profile,
@@ -50,6 +52,10 @@ interface GameSceneData {
   core?: Game;
   reopen?: 'pause' | 'gameOver';
   record?: boolean;
+  /** Cadı sağda, gösterge sütunu solda. Her seviyede taraflar değişir. */
+  mirrored?: boolean;
+  /** Seviye atlayıp yer değiştirdikten sonra yeni yerinde belirme. */
+  arrive?: { fromStage: number };
 }
 
 interface CollapseAnim {
@@ -68,7 +74,13 @@ export class GameScene extends Phaser.Scene {
   private core!: Game;
   private profile!: Profile;
   private L!: GameLayout;
+  /** Atölye dokusunun çizildiği aynasız yerleşim. */
+  private base!: GameLayout;
   private witch!: Witch;
+  private cat!: Cat;
+  /** Seviye atlandı; sıradaki üçlü gelince cadı ile tahta yer değiştirir. */
+  private pendingSwap: { fromStage: number } | null = null;
+  private worryUntil = 0;
   private layer!: Phaser.GameObjects.Container;
   private colLight!: Phaser.GameObjects.Image;
   private cells: Phaser.GameObjects.Image[][] = [];
@@ -108,7 +120,8 @@ export class GameScene extends Phaser.Scene {
     this.sys.settings.data = {};
 
     // Oyun ekranının genişliği pencerenin oranına uyar (yükseklik sabit 720).
-    this.L = computeGameLayout(this.desiredWidth());
+    this.base = computeGameLayout(this.desiredWidth());
+    this.L = data.mirrored ? mirrorLayout(this.base) : this.base;
     if (this.scale.width !== this.L.W) this.scale.setGameSize(this.L.W, HEIGHT);
 
     this.profile = getProfile(this.registry.get('profile') ?? loadProfileId());
@@ -125,9 +138,12 @@ export class GameScene extends Phaser.Scene {
     this.shownScore = -1;
     this.shownFill = -1;
     this.registry.set('transitioning', false);
+    this.pendingSwap = null;
 
     this.buildWorkshop();
-    this.witch = new Witch(this, this.profile, stageForLevel(this.core.level), this.L);
+    const stage = stageForLevel(this.core.level);
+    this.witch = new Witch(this, this.profile, data.arrive ? data.arrive.fromStage : stage, this.L);
+    this.cat = new Cat(this, this.profile, data.arrive ? data.arrive.fromStage : stage, this.L, this.witch);
     this.buildBoard();
     this.buildAmulet();
     this.buildHud();
@@ -138,6 +154,7 @@ export class GameScene extends Phaser.Scene {
     this.time.addEvent({ delay: 650, loop: true, callback: () => this.glint() });
     if (data.reopen === 'gameOver') this.showGameOver(this.lastRecord);
     else if (data.reopen === 'pause') this.openPause();
+    else if (data.arrive) this.arrive(data.arrive.fromStage);
     else this.cameras.main.fadeIn(450, 0, 0, 0);
   }
 
@@ -171,7 +188,7 @@ export class GameScene extends Phaser.Scene {
     const reopen = this.core.phase === 'gameOver' ? 'gameOver' : this.dialog || this.paused ? 'pause' : undefined;
     this.dialog?.close();
     this.dialog = null;
-    const data: GameSceneData = { core: this.core, reopen, record: this.lastRecord };
+    const data: GameSceneData = { core: this.core, reopen, record: this.lastRecord, mirrored: this.L.mirrored };
     this.scene.restart(data);
   }
 
@@ -179,21 +196,24 @@ export class GameScene extends Phaser.Scene {
 
   /** Atölye: duvar, raflar, taş zemin; sağdaki pencereden seçilen manzara görünür. */
   private buildWorkshop() {
-    const L = this.L;
+    // Doku aynasız yerleşimle çizilir; ayna yerleşimde ters çevrilip gösterilir.
+    const L = this.base;
+    const mirrored = this.L.mirrored;
+    const mx = (x: number) => (mirrored ? L.W - x : x);
     const key = generateWorkshop(this, L);
     const info = workshopLights(L);
     if (info.window) {
-      const w = info.window;
+      const w = { ...info.window, x: mirrored ? L.W - info.window.x - info.window.w : info.window.x };
       const backdrop = this.registry.get('backdrop') ?? loadBackdrop(this.profile);
       const view = this.add.image(w.x + w.w / 2, w.y + w.h / 2, backgroundKey(this.profile, backdrop));
       // Manzaranın ortasından bir kesit; pencere biraz uzaktaymış gibi
       view.setScale(Math.max(w.w / view.width, w.h / view.height) * 1.6);
     }
-    this.add.image(0, 0, key).setOrigin(0);
+    this.add.image(0, 0, key).setOrigin(0).setFlipX(mirrored);
 
     // Fener ve mumların titreyen ışığı
     for (const [x, y, s] of info.lights) {
-      const glow = this.add.image(x, y, 'fx_glow').setBlendMode(Phaser.BlendModes.ADD).setScale(1.5 * s).setAlpha(0.55).setDepth(1);
+      const glow = this.add.image(mx(x), y, 'fx_glow').setBlendMode(Phaser.BlendModes.ADD).setScale(1.5 * s).setAlpha(0.55).setDepth(1);
       let phase = Math.random() * 100;
       const tick = (_t: number, dt: number) => {
         phase += dt * 0.001;
@@ -540,6 +560,7 @@ export class GameScene extends Phaser.Scene {
       case 'spawn':
         this.landSoundPlayed = false;
         this.refreshNext();
+        if (this.pendingSwap) this.swapSides();
         break;
       case 'move':
       case 'rotate':
@@ -553,6 +574,12 @@ export class GameScene extends Phaser.Scene {
       }
       case 'lock': {
         for (const g of e.cells) this.squash.set(g.r * CONFIG.cols + g.c, now);
+        // Taşlar tepeye yaklaştıkça cadı kaygılanır
+        const top = Math.min(...e.cells.map((g) => g.r)) - CONFIG.hiddenRows;
+        if (top < 4 && now > this.worryUntil) {
+          this.worryUntil = now + 2500;
+          this.witch.express('worry', 2, 1);
+        }
         if (!this.landSoundPlayed) {
           const bottom = e.cells[e.cells.length - 1];
           sfx.land(bottom.gem, 1);
@@ -576,16 +603,52 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private onLevelUp(level: number) {
+  /** Seviye atlandı: sıradaki üçlü gelince cadı ile tahta yer değiştirir. */
+  private onLevelUp(_level: number) {
     sfx.magic();
+    this.witch.express('surprise', 1.4, 1);
+    if (!this.pendingSwap) this.pendingSwap = { fromStage: this.witch.stage };
+  }
+
+  /** Cadı ışığa dönüşüp kaybolur; sahne aynalanmış yerleşimle yeniden kurulur. */
+  private swapSides() {
+    const arrive = this.pendingSwap!;
+    this.pendingSwap = null;
+    this.paused = true;
+    this.core.setSoftDrop(false);
+    this.registry.set('transitioning', true);
+    this.witch.vanish(650);
+    this.time.delayedCall(420, () => {
+      this.cameras.main.fadeOut(380, 255, 214, 150);
+      this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+        const data: GameSceneData = { core: this.core, record: this.lastRecord, mirrored: !this.L.mirrored, arrive };
+        this.scene.restart(data);
+      });
+    });
+  }
+
+  /** Yeni yerinde belirme; aşama değiştiyse dönüşüm, sonra oyun devam eder. */
+  private arrive(fromStage: number) {
+    this.paused = true;
+    this.cameras.main.fadeIn(520, 255, 214, 150);
+    this.witch.appear(700);
+    const level = this.core.level;
     const stage = stageForLevel(level);
-    if (stage > this.witch.stage) {
-      this.witch.transform(stage);
-      this.floatText(this.L.boardX + BOARD_W / 2, this.L.boardY + BOARD_H / 2 - 30, STAGE_NAMES[stage], 40, this.profile.accent, 2200);
-      this.floatText(this.L.boardX + BOARD_W / 2, this.L.boardY + BOARD_H / 2 + 14, 'Cadın güç kazandı', 20, '#f1dfb8', 2200);
-    } else {
-      this.floatText(this.L.boardX + BOARD_W / 2, this.L.boardY + BOARD_H / 2, `Seviye ${level}`, 44, '#ffe2a8');
-    }
+    const cx = this.L.boardX + BOARD_W / 2;
+    const cy = this.L.boardY + BOARD_H / 2;
+    this.time.delayedCall(450, () => {
+      if (stage > fromStage) {
+        this.witch.transform(stage);
+        this.cat.transform(stage);
+        this.floatText(cx, cy - 30, STAGE_NAMES[stage], 40, this.profile.accent, 2200);
+        this.floatText(cx, cy + 14, 'Cadın güç kazandı', 20, '#f1dfb8', 2200);
+      } else {
+        this.floatText(cx, cy, `Seviye ${level}`, 44, '#ffe2a8');
+      }
+    });
+    this.time.delayedCall(900, () => {
+      if (!this.dialog && this.core.phase !== 'gameOver') this.paused = false;
+    });
   }
 
   /**
@@ -732,6 +795,7 @@ export class GameScene extends Phaser.Scene {
 
   private onGameOver() {
     sfx.gameOver();
+    this.witch.express('worry', 600, 1);
     this.cameras.main.shake(400, 0.006);
     const g = this.core;
     this.lastRecord = g.score > this.best;

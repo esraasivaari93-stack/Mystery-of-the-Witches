@@ -47,6 +47,8 @@ export const CARD_PAD = 10;
  */
 export interface GameLayout {
   W: number;
+  /** Ayna yerleşim: cadı sağda, tahta ortada, gösterge sütunu solda. */
+  mirrored: boolean;
   boardX: number;
   boardY: number;
   boardR: number;
@@ -89,6 +91,7 @@ export function computeGameLayout(width: number): GameLayout {
   const rightEnd = sideX - SIDE_W / 2 - 10;
   return {
     W,
+    mirrored: false,
     boardX,
     boardY,
     boardR,
@@ -108,5 +111,28 @@ export function computeGameLayout(width: number): GameLayout {
     rightWall: rightEnd - rightStart >= 150 ? { x0: rightStart, x1: rightEnd } : null,
     colX: (c: number) => boardX + c * CELL + CELL / 2,
     rowY: (r: number) => boardY + (r - CONFIG.hiddenRows) * CELL + CELL / 2,
+  };
+}
+
+/**
+ * Yerleşimin yatay aynası. Atölye dokusu aynasız yerleşimle çizilir ve ters
+ * çevrilerek gösterilir; tahtanın sütunları yine soldan sağa sayılır.
+ */
+export function mirrorLayout(L: GameLayout): GameLayout {
+  const W = L.W;
+  const boardX = W - L.boardR;
+  const [a, b, c] = L.iconXs;
+  return {
+    ...L,
+    mirrored: true,
+    boardX,
+    boardR: boardX + BOARD_W,
+    witchX: W - L.witchX,
+    iconXs: [W - c, W - b, W - a],
+    sideX: W - L.sideX,
+    leftWall: { x0: W - L.leftWall.x1, x1: W - L.leftWall.x0 },
+    leftShelfEnd: W - L.leftShelfEnd,
+    rightWall: L.rightWall ? { x0: W - L.rightWall.x1, x1: W - L.rightWall.x0 } : null,
+    colX: (col: number) => boardX + col * CELL + CELL / 2,
   };
 }

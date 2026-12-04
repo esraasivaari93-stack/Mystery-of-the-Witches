@@ -3,7 +3,8 @@ import { generateGemSet } from '../render/gemArt';
 import { generateCandle, generateFxTextures, generateParchment, generatePortraitFrame, generateSmoke } from '../render/textures';
 import { generateAmulet, generateBoardTextures, generateHudTextures } from '../render/workshop';
 import { CARD_H, CARD_PAD, CARD_W, FONT, HEIGHT, WIDTH } from '../render/layout';
-import { PROFILES, backgroundKey, backgroundThumbKey, figureTextureKey, loadMuted, stageTextureKey } from '../render/profiles';
+import { PROFILES, backgroundKey, backgroundThumbKey, loadMuted, stageTextureKey } from '../render/profiles';
+import { catLayerKey, witchLayerKey } from '../render/Witch';
 import { sfx } from '../render/Sfx';
 
 interface Manifest {
@@ -27,7 +28,9 @@ export class BootScene extends Phaser.Scene {
     for (const p of PROFILES) {
       for (let s = 0; s < 4; s++) {
         this.load.image(stageTextureKey(p, s), `assets/profiles/${p.id}/stage${s + 1}.webp`);
-        this.load.image(figureTextureKey(p, s), `assets/profiles/${p.id}/figure${s + 1}.webp`);
+        // Oyun ekranında cadı ve kedisi ayrı katmanlar olarak canlandırılır.
+        this.load.image(witchLayerKey(p, s), `assets/profiles/${p.id}/witch${s + 1}.webp`);
+        this.load.image(catLayerKey(p, s), `assets/profiles/${p.id}/cat${s + 1}.webp`);
       }
       p.backdrops.forEach((b, i) => {
         this.load.image(backgroundKey(p, i), `assets/profiles/${p.id}/${b.file}.jpg`);

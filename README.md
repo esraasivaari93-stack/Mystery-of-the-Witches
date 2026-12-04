@@ -43,6 +43,27 @@ yeniden başlatma ve menüye dönüş onay ister.
   Dar ekranda önce dekor alanı daralır ve pencere gizlenir; tahta, hücreler, tılsım, göstergeler ve düğmeler
   aynı boyda kalır. Pencere oyun sırasında yeniden boyutlanırsa oyun kaldığı yerden sürer.
 - Yazı tipi: Lora (Türkçe karakter desteği olan serif; `@fontsource/lora` ile pakete dahil).
+- **Her seviyede yer değiştirme:** seviye atlanınca sıradaki üçlü geldiğinde cadı ışığa dönüşüp kaybolur,
+  sahne aynalanır (cadı öbür yana, tılsım ve göstergeler karşı kenara geçer) ve cadı yeni yerinde belirir.
+  Aşama değiştiyse dönüşüm o anda olur.
+
+### Canlı karakterler
+
+Cadı ve kedi tek parça resimlerdir; ince bir ızgaraya bölünüp köşeleri her karede bükülerek canlandırılır
+(`src/render/Puppet.ts`).
+
+- **Cadı** (`src/render/Witch.ts`): etekler ve pelerin kenarlara doğru güçlenen dalgalarla uçuşur,
+  büyü yaparken esinti artar; saç uçları salınır; nefes alır; başı ve şapkası boyun çevresinde oynar.
+  Asayı tutan eli salınır, büyüde asayı kaldırır (asanın ucundaki ışık eli izler).
+  Yüz: göz kırpar, gülümser (ağız kenarları ve yanaklar kalkar, gözler kısılır), şaşırınca kaşları kalkar,
+  taşlar tepeye yaklaşınca ve oyun bitince kaşlarını çatar.
+- **Kedi** (`src/render/Cat.ts`): otururken nefes alır, başını oynatır, kuyruğunu sallar. Ara sıra kalkıp
+  oyun tahtasının arkasından atölyenin öbür yanına yürür, orada oyalanır, döner; cadının eteklerinin
+  arkasından çıkıp yanına oturur ve eteğine sürünür. Cadı o sırada başını ona eğip gülümser.
+  Yürürken arka planda görünen kedi kodla çizilir (resimlerde yalnızca oturan kedi var).
+- Katmanlar: `witch1..4.webp` (kedisiz cadı) ve `cat1..4.webp`, `figure1..4.webp`'den `tools/make_layers.py`
+  ile üretilir. Yüz, el, asa ucu ve kedi bilgileri `tools/faces.json`, `tools/hands.json`,
+  `tools/cat_boxes.json` dosyalarındadır; betik bunları `src/render/rig.ts` olarak yazar.
 
 ## Cadılar (profiller)
 
@@ -50,7 +71,7 @@ yeniden başlatma ve menüye dönüş onay ister.
 kendi taş takımı ve büyü rengi var. Cadı yaşlı başlar, seviye 4, 7 ve 10'da bir sonraki aşamaya dönüşür.
 
 - Cadı görselleri: `public/assets/profiles/<profil>/stage1..4.webp` (orijinal görseller `art/source/` içinde)
-- Oyun ekranındaki dekupe cadı + kedi figürleri: `figure1..4.webp`. Aşama görsellerinden arka planı
+- Dekupe cadı + kedi figürleri: `figure1..4.webp` (oyunda bunlardan ayrılan `witch*`/`cat*` katmanları kullanılır). Aşama görsellerinden arka planı
   ayıklanarak üretilir (`tools/make_figures.py`; maskeler BiRefNet ve IS-Net modelleriyle çıkarıldı,
   modellerin kopardığı asa parçaları betikte elle tamamlanır).
 - Arka planlar (her cadıya 3 tane, oyuncu seçer; seçim cadı başına hatırlanır): `public/assets/profiles/<profil>/bg1..3.jpg`
