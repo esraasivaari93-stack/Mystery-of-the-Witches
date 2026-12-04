@@ -1,8 +1,8 @@
 import Phaser from 'phaser';
 import { generateGemSet } from '../render/gemArt';
 import { generateCandle, generateFxTextures, generateParchment, generatePortraitFrame, generateSmoke } from '../render/textures';
-import { generateAmulet, generateBoardTextures } from '../render/workshop';
-import { CARD_H, CARD_PAD, CARD_W, FONT, HEIGHT, PANEL_H, PANEL_W, WIDTH } from '../render/layout';
+import { generateAmulet, generateBoardTextures, generateHudTextures } from '../render/workshop';
+import { CARD_H, CARD_PAD, CARD_W, FONT, HEIGHT, WIDTH } from '../render/layout';
 import { PROFILES, backgroundKey, backgroundThumbKey, figureTextureKey, loadMuted, stageTextureKey } from '../render/profiles';
 import { sfx } from '../render/Sfx';
 
@@ -65,7 +65,7 @@ export class BootScene extends Phaser.Scene {
     generateSmoke(this);
     generateBoardTextures(this);
     generateAmulet(this);
-    generateParchment(this, 'parchment_panel', PANEL_W, PANEL_H);
+    generateHudTextures(this);
     generatePortraitFrame(this, 'card_frame', CARD_W, CARD_H, CARD_PAD);
     generateParchment(this, 'parchment_next', 250, 250);
     generateParchment(this, 'parchment_small', 250, 190);

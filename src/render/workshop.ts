@@ -6,9 +6,13 @@ import {
   BOARD_W,
   CELL,
   FRAME_ORN,
+  FLASK_H,
+  FLASK_W,
   FRAME_PAD,
   GameLayout,
   HEIGHT,
+  PLAQUE_H,
+  PLAQUE_W,
 } from './layout';
 import { Ctx, Pt, canvasTexture, seeded } from './textures';
 
@@ -62,7 +66,7 @@ export function generateWorkshop(scene: Phaser.Scene, L: GameLayout) {
 
     // Sol duvarda yüksek raf: fener, şişeler, kitaplar
     const lx0 = L.leftWall.x0 + 10;
-    const lx1 = L.leftWall.x1 - 4;
+    const lx1 = L.leftShelfEnd;
     drawShelf(ctx, lx0, lx1, 104, rnd);
     let x = lx0 + 16;
     drawLantern(ctx, x + 14, 104);
@@ -92,7 +96,7 @@ export function generateWorkshop(scene: Phaser.Scene, L: GameLayout) {
     if (L.rightWall) drawHerbs(ctx, (L.rightWall.x0 + L.rightWall.x1) / 2 + 40, 22, rnd);
 
     // Tılsımın asılı olduğu dal
-    drawBranch(ctx, L.amuletX, L.hangY, rnd);
+    drawBranch(ctx, L.sideX, L.hangY, rnd);
 
     // Zemindeki dökülmüş yapraklar ve küçük balkabakları
     drawPumpkin(ctx, L.leftWall.x0 + 30, H - 14, 20, rnd);
@@ -1065,4 +1069,187 @@ export function generateAmulet(scene: Phaser.Scene) {
 /** Tılsım dokusundaki taş merkezlerinin y'si (doku koordinatı). */
 export function amuletGemYs(): [number, number, number] {
   return [96, 148, 200];
+}
+
+// ---------------------------------------------------------------- göstergeler ve simgeler
+
+/** Puan levhası, iksir şişesi göstergesi ve simge düğmelerin dokuları. */
+export function generateHudTextures(scene: Phaser.Scene) {
+  // Koyu ahşap levha, ince altın kenar, köşelerde pirinç çiviler
+  canvasTexture(scene, 'score_plaque', PLAQUE_W + 12, PLAQUE_H + 14, (ctx) => {
+    const rnd = seeded(5);
+    const x = 4;
+    const y = 4;
+    const w = PLAQUE_W;
+    const h = PLAQUE_H;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.7)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetX = 4;
+    ctx.shadowOffsetY = 6;
+    roundRect(ctx, x, y, w, h, 8);
+    const g = ctx.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, '#4a2c16');
+    g.addColorStop(1, '#2a180c');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    roundRect(ctx, x, y, w, h, 8);
+    ctx.clip();
+    for (let i = 0; i < 14; i++) {
+      ctx.strokeStyle = `rgba(${rnd() < 0.5 ? '0,0,0' : '255,200,140'},${0.05 + rnd() * 0.07})`;
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      const yy = y + rnd() * h;
+      ctx.moveTo(x, yy);
+      ctx.bezierCurveTo(x + w * 0.3, yy + 2, x + w * 0.7, yy - 2, x + w, yy + 1);
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.strokeStyle = '#c9a35a';
+    ctx.lineWidth = 1.4;
+    roundRect(ctx, x + 0.7, y + 0.7, w - 1.4, h - 1.4, 8);
+    ctx.stroke();
+    ctx.globalAlpha = 0.45;
+    ctx.lineWidth = 0.8;
+    roundRect(ctx, x + 4.5, y + 4.5, w - 9, h - 9, 5);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    for (const [nx, ny] of [[x + 8, y + 8], [x + w - 8, y + 8], [x + 8, y + h - 8], [x + w - 8, y + h - 8]]) {
+      const n = ctx.createRadialGradient(nx - 0.8, ny - 0.8, 0.2, nx, ny, 2.4);
+      n.addColorStop(0, '#f0d49a');
+      n.addColorStop(1, '#6a4a1c');
+      ctx.fillStyle = n;
+      ctx.beginPath();
+      ctx.arc(nx, ny, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  // İksir şişesi: cam (üstte) ve sıvı (altta, renklendirilip kırpılarak dolar)
+  const fw = FLASK_W;
+  const fh = FLASK_H;
+  const flask = (ctx: Ctx, inset: number) => {
+    const cx = fw / 2;
+    const r = fw / 2 - 6 - inset;
+    const cy = fh - r - 6 - inset;
+    const nw = 11 - inset;
+    const neckTop = 16 + inset;
+    const d = Math.asin(nw / r);
+    ctx.beginPath();
+    ctx.moveTo(cx - nw, neckTop);
+    ctx.lineTo(cx - nw, cy - r * Math.cos(d));
+    ctx.arc(cx, cy, r, -Math.PI / 2 - d, -Math.PI / 2 + d, true);
+    ctx.lineTo(cx + nw, neckTop);
+    ctx.closePath();
+  };
+  canvasTexture(scene, 'gauge_liquid', fw, fh, (ctx) => {
+    flask(ctx, 3);
+    const g = ctx.createLinearGradient(0, 0, fw, 0);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.6, '#d8d8d8');
+    g.addColorStop(1, '#8a8a8a');
+    ctx.fillStyle = g;
+    ctx.fill();
+  });
+  canvasTexture(scene, 'gauge_flask', fw, fh, (ctx) => {
+    // Şişenin içi: koyu, yarı saydam cam
+    flask(ctx, 0);
+    ctx.fillStyle = 'rgba(20,12,6,0.0)';
+    ctx.fill();
+    ctx.save();
+    flask(ctx, 0);
+    ctx.clip();
+    const sh = ctx.createRadialGradient(fw * 0.34, fh * 0.55, 2, fw * 0.5, fh * 0.65, fw * 0.6);
+    sh.addColorStop(0, 'rgba(255,255,255,0.10)');
+    sh.addColorStop(1, 'rgba(255,255,255,0.02)');
+    ctx.fillStyle = sh;
+    ctx.fillRect(0, 0, fw, fh);
+    // Sol üstten gelen ışığın parlaması
+    ctx.strokeStyle = 'rgba(255,245,225,0.6)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(fw / 2, fh - (fw / 2 - 6) - 6, fw / 2 - 14, Math.PI * 1.08, Math.PI * 1.42);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,245,225,0.4)';
+    ctx.fillRect(fw / 2 - 7, 22, 2, 26);
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,236,200,0.65)';
+    ctx.lineWidth = 1.6;
+    flask(ctx, 0);
+    ctx.stroke();
+    // Ağız halkası ve mantar
+    ctx.fillStyle = '#8a5a32';
+    ctx.fillRect(fw / 2 - 9, 3, 18, 12);
+    ctx.fillStyle = 'rgba(255,220,170,0.25)';
+    ctx.fillRect(fw / 2 - 9, 3, 18, 2);
+    ctx.strokeStyle = '#c9a35a';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(fw / 2 - 12.5, 15, 25, 4);
+    // Ölçü çizgileri
+    ctx.strokeStyle = 'rgba(240,214,160,0.45)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i <= 3; i++) {
+      const yy = fh - 12 - i * 18;
+      ctx.beginPath();
+      ctx.moveTo(fw / 2 + 16, yy);
+      ctx.lineTo(fw / 2 + 24, yy);
+      ctx.stroke();
+    }
+  });
+
+  // Simgeler (beyaz; düğmede renklendirilir)
+  const icon = (key: string, draw: (ctx: Ctx) => void) =>
+    canvasTexture(scene, key, 48, 48, (ctx) => {
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      draw(ctx);
+    });
+  icon('icon_pause', (ctx) => {
+    roundRect(ctx, 14, 12, 7, 24, 2);
+    ctx.fill();
+    roundRect(ctx, 27, 12, 7, 24, 2);
+    ctx.fill();
+  });
+  icon('icon_restart', (ctx) => {
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(24, 25, 11, -Math.PI * 0.35, Math.PI * 1.45);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(29, 7);
+    ctx.lineTo(37, 15);
+    ctx.lineTo(26, 18);
+    ctx.closePath();
+    ctx.fill();
+  });
+  icon('icon_home', (ctx) => {
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.moveTo(10, 24);
+    ctx.lineTo(24, 11);
+    ctx.lineTo(38, 24);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(15, 22);
+    ctx.lineTo(15, 37);
+    ctx.lineTo(33, 37);
+    ctx.lineTo(33, 22);
+    ctx.stroke();
+    roundRect(ctx, 21, 27, 6, 10, 1);
+    ctx.fill();
+  });
+}
+
+function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
 }

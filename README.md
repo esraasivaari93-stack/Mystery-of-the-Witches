@@ -26,7 +26,7 @@ npm run build      # dist/ klasörüne yayın sürümü
 ## Ekranlar
 
 Ana menü (Oyna · Nasıl Oynanır · Ses) → cadı seçimi → arka plan seçimi → oyun.
-Oyunda sağ üstte **Duraklat**, **Yeniden Başla** ve **Ana Menü** butonları var (klavyede P / R / M);
+Oyunda cadının üstünde **Duraklat**, **Yeniden Başla** ve **Ana Menü** simgeleri var (klavyede P / R / M);
 yeniden başlatma ve menüye dönüş onay ister.
 
 ### Oyun ekranı: cadının atölyesi
@@ -36,10 +36,11 @@ yeniden başlatma ve menüye dönüş onay ister.
 - Cadı ve kedisi çerçevesiz, doğrudan atölyenin zemininde durur; ayaklarının altında temas gölgesi vardır.
 - Tahta: mat koyu kahverengi zemin, ince ızgara, köşe süslü ince altın çerçeve. Düşen üçlünün sütunu
   hafif kehribar ışıkla aydınlanır ve üçlüyle birlikte kayar.
-- Tahtanın sağında daldan zincirle sarkan **Sıradaki** tılsımı, altında puan / en iyi / seviye /
-  cadı evresi / dönüşüme kalan taş ve ilerleme çubuğu olan parşömen.
+- Sağ kenarda daldan zincirle sarkan küçük **Sıradaki** tılsımı; altında puan ve en iyi puanın yazdığı
+  ahşap levha ve dönüşüm ilerlemesiyle dolan iksir şişesi (seviye, cadının evresi, kalan taş).
+- Cadının üstünde üç simge düğme: Duraklat, Yeniden Başla, Ana Menü (üzerine gelince adı görünür).
 - Ekran oranına uyum: oyun ekranının genişliği 4:3 ile 16:9 arasında değişir (960–1280 sanal piksel).
-  Dar ekranda önce dekor alanı daralır ve pencere gizlenir; tahta, hücreler, tılsım, panel ve düğmeler
+  Dar ekranda önce dekor alanı daralır ve pencere gizlenir; tahta, hücreler, tılsım, göstergeler ve düğmeler
   aynı boyda kalır. Pencere oyun sırasında yeniden boyutlanırsa oyun kaldığı yerden sürer.
 - Yazı tipi: Lora (Türkçe karakter desteği olan serif; `@fontsource/lora` ile pakete dahil).
 

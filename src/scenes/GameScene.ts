@@ -14,9 +14,9 @@ import {
   GAME_MIN_W,
   GameLayout,
   HEIGHT,
-  INK,
-  PANEL_H,
-  PANEL_W,
+  AMULET_SCALE,
+  FLASK_H,
+  FLASK_W,
   WIDTH,
   computeGameLayout,
 } from '../render/layout';
@@ -33,7 +33,7 @@ import {
   saveBest,
 } from '../render/profiles';
 import { sfx } from '../render/Sfx';
-import { Dialog, goTo, makeButton, showDialog } from '../render/ui';
+import { Dialog, goTo, makeIconButton, showDialog } from '../render/ui';
 import { amuletGemYs, generateWorkshop, workshopLights } from '../render/workshop';
 
 const GEM_SIZE = CELL * 0.94;
@@ -44,7 +44,6 @@ const SWIPE_STEP = 36;
 const BOLT_MS = 250;
 const MAX_BOLTS = 8;
 const STAGE_NAMES = ['Yaşlı Cadı', 'Bilge Cadı', 'Genç Cadı', 'Kudretli Cadı'];
-const PROGRESS_W = PANEL_W - 70;
 
 /** Ekran boyutu değişince sahne yeniden kurulurken oyun durumu korunur. */
 interface GameSceneData {
@@ -82,7 +81,10 @@ export class GameScene extends Phaser.Scene {
   private landSoundPlayed = false;
 
   private texts!: Record<'score' | 'best' | 'level' | 'stage' | 'progress', Phaser.GameObjects.Text>;
-  private progressBar!: Phaser.GameObjects.Rectangle;
+  /** Dönüşüm ilerlemesini gösteren iksir şişesindeki sıvı. */
+  private liquid!: Phaser.GameObjects.Image;
+  private liquidSurface!: Phaser.GameObjects.Rectangle;
+  private shownFill = -1;
   private shownScore = -1;
   private lastRecord = false;
   private resizeTimer = 0;
@@ -121,13 +123,14 @@ export class GameScene extends Phaser.Scene {
     this.paused = false;
     this.dialog = null;
     this.shownScore = -1;
+    this.shownFill = -1;
     this.registry.set('transitioning', false);
 
     this.buildWorkshop();
     this.witch = new Witch(this, this.profile, stageForLevel(this.core.level), this.L);
     this.buildBoard();
     this.buildAmulet();
-    this.buildPanel();
+    this.buildHud();
     this.buildMenuButtons();
     this.setupInput();
     this.watchResize();
@@ -275,11 +278,11 @@ export class GameScene extends Phaser.Scene {
       .setDepth(12);
   }
 
-  /** Tahtanın sağında, daldan ince zincirle sarkan tılsım; içinde sıradaki üç taş. */
+  /** Ekranın sağ kenarında, daldan ince zincirle sarkan küçük tılsım; içinde sıradaki üç taş. */
   private buildAmulet() {
     const L = this.L;
     const chainLen = L.amuletTop - L.hangY;
-    const root = this.add.container(L.amuletX, L.hangY).setDepth(20);
+    const root = this.add.container(L.sideX, L.hangY).setDepth(20).setScale(AMULET_SCALE);
 
     const chain = this.add.graphics();
     for (let y = 0; y < chainLen; y += 5) {
@@ -293,10 +296,10 @@ export class GameScene extends Phaser.Scene {
     // Küçük "Sıradaki" etiketi
     const tagY = frameY + 50;
     const tag = this.add.graphics();
-    tag.fillStyle(0x24150a, 0.92).fillRoundedRect(-36, tagY - 10, 72, 20, 4);
-    tag.lineStyle(1, 0xc9a35a, 0.9).strokeRoundedRect(-36, tagY - 10, 72, 20, 4);
+    tag.fillStyle(0x24150a, 0.92).fillRoundedRect(-41, tagY - 12, 82, 24, 5);
+    tag.lineStyle(1.3, 0xc9a35a, 0.9).strokeRoundedRect(-41, tagY - 12, 82, 24, 5);
     const label = this.add
-      .text(0, tagY, 'Sıradaki', { fontFamily: FONT, fontSize: '13px', color: '#efdcb0', fontStyle: 'italic' })
+      .text(0, tagY, 'Sıradaki', { fontFamily: FONT, fontSize: '17px', color: '#efdcb0', fontStyle: 'italic' })
       .setOrigin(0.5);
 
     this.nextImgs = amuletGemYs().map((y, i) =>
@@ -309,42 +312,64 @@ export class GameScene extends Phaser.Scene {
     this.tweens.add({ targets: root, angle: 0.6, duration: 2800, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
   }
 
-  /** Tılsımın altında tek parşömen: puan, en iyi, seviye, evre ve dönüşüm ilerlemesi. */
-  private buildPanel() {
-    const x = this.L.panelX;
-    const top = this.L.panelY - PANEL_H / 2;
-    this.add.image(x, this.L.panelY, 'parchment_panel').setDepth(20);
-    const t = (y: number, size: number, color: string, style = 'normal') =>
-      this.add.text(x, top + y, '', { fontFamily: FONT, fontSize: `${size}px`, color, fontStyle: style }).setOrigin(0.5).setDepth(21);
+  /**
+   * Sağ sütunda küçük göstergeler: puan ve en iyi puan ahşap bir levhada; seviye,
+   * cadının evresi ve dönüşüme kalan taş, dolan bir iksir şişesinde.
+   */
+  private buildHud() {
+    const L = this.L;
+    const x = L.sideX;
+    const text = (y: number, size: number, color: string, style = 'normal') =>
+      this.add
+        .text(x, y, '', { fontFamily: FONT, fontSize: `${size}px`, color, fontStyle: style })
+        .setOrigin(0.5)
+        .setShadow(0, 1, '#000000', 4, true, true)
+        .setDepth(22);
 
-    t(32, 15, '#6b4422', 'italic').setText('Puan');
-    const score = t(72, 46, INK, '600');
-    const best = t(116, 17, '#4a2a10');
+    // Puan levhası
+    this.add.image(x + 2, L.plaqueY + 3, 'score_plaque').setDepth(20);
+    text(L.plaqueY - 22, 11, '#cdb487', 'italic').setText('Puan');
+    const score = text(L.plaqueY - 1, 27, '#f6e6c2', '600');
+    const best = text(L.plaqueY + 24, 12, '#cdb487');
 
-    const orn = this.add.graphics().setDepth(21);
-    orn.lineStyle(1, 0x7a5a2e, 0.75).lineBetween(x - 84, top + 146, x - 10, top + 146).lineBetween(x + 10, top + 146, x + 84, top + 146);
-    orn.fillStyle(0x7a5a2e, 0.85).fillPoints(
-      [new Phaser.Math.Vector2(x, top + 141), new Phaser.Math.Vector2(x + 5, top + 146), new Phaser.Math.Vector2(x, top + 151), new Phaser.Math.Vector2(x - 5, top + 146)],
-      true,
-    );
-
-    const level = t(176, 25, INK, '600');
-    const stage = t(207, 17, '#5a3414', 'italic');
-    const by = top + 238;
-    this.add.rectangle(x, by, PROGRESS_W, 10, 0x3a2412, 0.28).setStrokeStyle(1, 0x6b4422, 0.8).setDepth(21);
-    this.progressBar = this.add.rectangle(x - PROGRESS_W / 2, by, 0, 8, 0xc77f26, 1).setOrigin(0, 0.5).setDepth(22);
-    const progress = t(264, 15, '#6b4422');
+    // Dönüşüm şişesi: sıvı cadının büyü renginde dolar
+    const top = L.flaskY - FLASK_H / 2;
+    const level = text(top - 18, 18, '#f3e2bc', '600');
+    this.add.image(x, L.flaskY, 'fx_glow').setTint(this.profile.magic).setBlendMode(Phaser.BlendModes.ADD).setScale(0.55).setAlpha(0.25).setDepth(19);
+    this.liquid = this.add.image(x, L.flaskY, 'gauge_liquid').setTint(this.profile.magic).setAlpha(0.9).setDepth(20);
+    this.liquidSurface = this.add.rectangle(x, 0, FLASK_W - 30, 2, 0xffffff, 0.45).setDepth(21).setVisible(false);
+    this.add.image(x, L.flaskY, 'gauge_flask').setDepth(21);
+    const stage = text(top + FLASK_H + 14, 12, this.profile.accent, 'italic');
+    const progress = text(top + FLASK_H + 32, 12, '#d9c095');
 
     this.texts = { score, best, level, stage, progress };
   }
 
-  /** Sağ üstte, alt alta ve eşit genişlikte oyun içi düğmeler. */
+  /** Şişedeki sıvının seviyesi (0..1). */
+  private setFill(f: number) {
+    if (Math.abs(f - this.shownFill) < 0.002) return;
+    this.shownFill = f;
+    // Boşken dipte, doluyken boyunun altında
+    const empty = FLASK_H - 8;
+    const full = 30;
+    const y = Math.round(empty + (full - empty) * f);
+    this.liquid.setCrop(0, y, FLASK_W, FLASK_H - y);
+    const top = this.L.flaskY - FLASK_H / 2;
+    this.liquidSurface.setVisible(f > 0.02 && f < 0.99).setY(top + y + 1);
+    // Yüzey çizgisi şişenin o yükseklikteki genişliğine sığsın
+    const r = FLASK_W / 2 - 9;
+    const cy = FLASK_H - r - 9;
+    const dy = Math.abs(y - cy);
+    this.liquidSurface.width = dy < r ? Math.max(4, 2 * Math.sqrt(r * r - dy * dy) - 6) : 16;
+  }
+
+  /** Cadının üst tarafında üç simge düğme: Duraklat, Yeniden Başla, Ana Menü. */
   private buildMenuButtons() {
     const L = this.L;
-    const o = { w: L.btnW, h: 44, size: 17, depth: 60 };
-    makeButton(this, L.btnX, L.btnYs[0], 'Duraklat', () => this.openPause(), o);
-    makeButton(this, L.btnX, L.btnYs[1], 'Yeniden Başla', () => this.confirmRestart(), o);
-    makeButton(this, L.btnX, L.btnYs[2], 'Ana Menü', () => this.confirmMenu(), o);
+    const [a, b, c] = L.iconXs;
+    makeIconButton(this, a, L.iconY, 'icon_pause', 'Duraklat (P)', () => this.openPause());
+    makeIconButton(this, b, L.iconY, 'icon_restart', 'Yeniden Başla (R)', () => this.confirmRestart());
+    makeIconButton(this, c, L.iconY, 'icon_home', 'Ana Menü (M)', () => this.confirmMenu());
   }
 
   private openDialog(title: string, body: string, buttons: Parameters<typeof showDialog>[3]) {
@@ -843,7 +868,7 @@ export class GameScene extends Phaser.Scene {
       this.shownScore = g.score;
       this.texts.score.setText(g.score.toLocaleString('tr-TR'));
     }
-    this.texts.best.setText(`En iyi  ${Math.max(this.best, g.score).toLocaleString('tr-TR')}`);
+    this.texts.best.setText(`En iyi ${Math.max(this.best, g.score).toLocaleString('tr-TR')}`);
     this.texts.level.setText(`Seviye ${g.level}`);
     const stage = stageForLevel(g.level);
     this.texts.stage.setText(`${STAGE_NAMES[stage]} · ${stage + 1}/4`);
@@ -851,10 +876,10 @@ export class GameScene extends Phaser.Scene {
       const from = (STAGE_LEVELS[stage] - 1) * CONFIG.gemsPerLevel;
       const to = (STAGE_LEVELS[stage + 1] - 1) * CONFIG.gemsPerLevel;
       const f = Phaser.Math.Clamp((g.gemsCleared - from) / (to - from), 0, 1);
-      this.progressBar.width = PROGRESS_W * f;
+      this.setFill(f);
       this.texts.progress.setText(`Dönüşüme ${Math.max(0, to - g.gemsCleared)} taş`);
     } else {
-      this.progressBar.width = PROGRESS_W;
+      this.setFill(1);
       this.texts.progress.setText('Tüm güçler uyandı');
     }
   }

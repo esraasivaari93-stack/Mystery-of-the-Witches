@@ -57,6 +57,55 @@ export function makeButton(scene: Phaser.Scene, x: number, y: number, label: str
   return btn;
 }
 
+/**
+ * Yuvarlak simge düğme: koyu kahverengi disk, ince altın halka, açık renk simge.
+ * Üzerine gelince altında küçük bir açıklama belirir.
+ */
+export function makeIconButton(scene: Phaser.Scene, x: number, y: number, icon: string, label: string, onClick: () => void, depth = 60) {
+  const r = 21;
+  const g = scene.add.graphics();
+  const paint = (state: 'idle' | 'hover' | 'down') => {
+    g.clear();
+    g.fillStyle(0x000000, 0.45).fillCircle(2, 4, r);
+    g.fillStyle(state === 'idle' ? 0x2a180c : 0x3e2512, 0.96).fillCircle(0, 0, r);
+    g.fillStyle(0xffffff, state === 'idle' ? 0.05 : 0.1).fillEllipse(0, -r * 0.45, r * 1.4, r * 0.8);
+    g.lineStyle(1.5, state === 'idle' ? 0xc29a52 : 0xf0cf84, 1).strokeCircle(0, 0, r);
+    g.lineStyle(0.8, 0xc29a52, 0.4).strokeCircle(0, 0, r - 3.5);
+  };
+  paint('idle');
+  const glyph = scene.add.image(0, 0, icon).setDisplaySize(24, 24).setTint(0xefdcb0);
+  const btn = scene.add.container(x, y, [g, glyph]).setDepth(depth);
+  btn.setSize(r * 2 + 6, r * 2 + 6).setInteractive({ useHandCursor: true });
+
+  const tip = scene.add
+    .text(x, y + r + 14, label, { fontFamily: FONT, fontSize: '13px', color: '#f1dfb8', backgroundColor: '#1c1008e6', padding: { x: 7, y: 3 } })
+    .setOrigin(0.5)
+    .setDepth(depth + 1)
+    .setVisible(false);
+  btn.on('pointerover', () => {
+    paint('hover');
+    tip.setVisible(true);
+  });
+  btn.on('pointerout', () => {
+    paint('idle');
+    btn.setScale(1);
+    tip.setVisible(false);
+  });
+  btn.on('pointerdown', () => {
+    paint('down');
+    btn.setScale(0.94);
+  });
+  btn.on('pointerup', () => {
+    paint('hover');
+    btn.setScale(1);
+    tip.setVisible(false);
+    sfx.unlock();
+    sfx.tick();
+    onClick();
+  });
+  return btn;
+}
+
 export interface DialogButton {
   label: string;
   onClick: () => void;
