@@ -4,8 +4,6 @@ import { generateCandle, generateFxTextures, generateParchment, generatePortrait
 import { generateAmulet, generateBoardTextures, generateHudTextures } from '../render/workshop';
 import { CARD_H, CARD_PAD, CARD_W, FONT, HEIGHT, WIDTH } from '../render/layout';
 import { PROFILES, backgroundKey, backgroundThumbKey, loadMuted, stageTextureKey } from '../render/profiles';
-import { catLayerKey, witchLayerKey } from '../render/Witch';
-import { catRubKey, catWalkKey, petKey } from '../render/Cat';
 import { sfx } from '../render/Sfx';
 
 interface Manifest {
@@ -29,16 +27,7 @@ export class BootScene extends Phaser.Scene {
     for (const p of PROFILES) {
       for (let s = 0; s < 4; s++) {
         this.load.image(stageTextureKey(p, s), `assets/profiles/${p.id}/stage${s + 1}.webp`);
-        // Oyun ekranında cadı ve kedisi ayrı katmanlar olarak canlandırılır.
-        this.load.image(witchLayerKey(p, s), `assets/profiles/${p.id}/witch${s + 1}.webp`);
-        this.load.image(catLayerKey(p, s), `assets/profiles/${p.id}/cat${s + 1}.webp`);
       }
-      for (let i = 0; i < 2; i++) {
-        this.load.image(catWalkKey(p, i), `assets/profiles/${p.id}/walk${i + 1}.webp`);
-        this.load.image(catRubKey(p, i), `assets/profiles/${p.id}/rub${i + 1}.webp`);
-      }
-      for (let s = 0; s < 4; s++)
-        for (let i = 0; i < 3; i++) this.load.image(petKey(p, s, i), `assets/profiles/${p.id}/pet${s + 1}_${i + 1}.webp`);
       p.backdrops.forEach((b, i) => {
         this.load.image(backgroundKey(p, i), `assets/profiles/${p.id}/${b.file}.jpg`);
         this.load.image(backgroundThumbKey(p, i), `assets/profiles/${p.id}/${b.file}_thumb.jpg`);

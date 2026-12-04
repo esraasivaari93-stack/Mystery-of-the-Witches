@@ -21,8 +21,8 @@ import {
   computeGameLayout,
   mirrorLayout,
 } from '../render/layout';
-import { Cat } from '../render/Cat';
-import { Witch } from '../render/Witch';
+import { Cat, catAnimKey } from '../render/Cat';
+import { ANIM_FRAMES, Witch, animKey } from '../render/Witch';
 import {
   Profile,
   backgroundKey,
@@ -80,7 +80,6 @@ export class GameScene extends Phaser.Scene {
   private cat!: Cat;
   /** Seviye atlandı; sıradaki üçlü gelince cadı ile tahta yer değiştirir. */
   private pendingSwap: { fromStage: number } | null = null;
-  private worryUntil = 0;
   private layer!: Phaser.GameObjects.Container;
   private colLight!: Phaser.GameObjects.Image;
   private cells: Phaser.GameObjects.Image[][] = [];
@@ -112,6 +111,21 @@ export class GameScene extends Phaser.Scene {
 
   constructor() {
     super('Game');
+  }
+
+  /** Yalnızca seçili cadının hareket kareleri yüklenir (yer değiştirmede önbellekten gelir). */
+  preload() {
+    const p = getProfile(this.registry.get('profile') ?? loadProfileId());
+    const dir = `assets/anim/${p.id}`;
+    for (let s = 0; s < 4; s++) {
+      for (let k = 0; k < ANIM_FRAMES; k++) this.load.image(animKey(p, s, k), `${dir}/s${s + 1}_${k}.webp`);
+      this.load.image(animKey(p, s, 'stand'), `${dir}/s${s + 1}_stand.webp`);
+      this.load.image(animKey(p, s, 'cat'), `${dir}/s${s + 1}_cat.webp`);
+    }
+    for (let i = 0; i < 4; i++) {
+      this.load.image(catAnimKey(p, 'walk', i), `${dir}/walk${i + 1}.webp`);
+      this.load.image(catAnimKey(p, 'rub', i), `${dir}/rub${i + 1}.webp`);
+    }
   }
 
   create() {
@@ -574,12 +588,6 @@ export class GameScene extends Phaser.Scene {
       }
       case 'lock': {
         for (const g of e.cells) this.squash.set(g.r * CONFIG.cols + g.c, now);
-        // Taşlar tepeye yaklaştıkça cadı kaygılanır
-        const top = Math.min(...e.cells.map((g) => g.r)) - CONFIG.hiddenRows;
-        if (top < 4 && now > this.worryUntil) {
-          this.worryUntil = now + 2500;
-          this.witch.express('worry', 2, 1);
-        }
         if (!this.landSoundPlayed) {
           const bottom = e.cells[e.cells.length - 1];
           sfx.land(bottom.gem, 1);
@@ -606,7 +614,6 @@ export class GameScene extends Phaser.Scene {
   /** Seviye atlandı: sıradaki üçlü gelince cadı ile tahta yer değiştirir. */
   private onLevelUp(_level: number) {
     sfx.magic();
-    this.witch.express('surprise', 1.4, 1);
     if (!this.pendingSwap) this.pendingSwap = { fromStage: this.witch.stage };
   }
 
@@ -796,7 +803,6 @@ export class GameScene extends Phaser.Scene {
 
   private onGameOver() {
     sfx.gameOver();
-    this.witch.express('worry', 600, 1);
     this.cameras.main.shake(400, 0.006);
     const g = this.core;
     this.lastRecord = g.score > this.best;

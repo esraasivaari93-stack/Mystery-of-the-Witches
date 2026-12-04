@@ -49,26 +49,20 @@ yeniden başlatma ve menüye dönüş onay ister.
 
 ### Canlı karakterler
 
-Cadı ve kedi tek parça resimlerdir; ince bir ızgaraya bölünüp köşeleri her karede bükülerek canlandırılır
-(`src/render/Puppet.ts`).
+Cadı ve kedi, ortak tuvalde çizilmiş hareket karelerinden oynatılır; resimler bükülmez.
 
-- **Cadı** (`src/render/Witch.ts`): etekler ve pelerin kenarlara doğru güçlenen dalgalarla uçuşur,
-  büyü yaparken esinti artar; saç uçları salınır; nefes alır; başı ve şapkası boyun çevresinde oynar.
-  Asayı tutan eli salınır, büyüde asayı kaldırır (asanın ucundaki ışık eli izler).
-  Yüz: göz kırpar, gülümser (ağız kenarları ve yanaklar kalkar, gözler kısılır), şaşırınca kaşları kalkar,
-  taşlar tepeye yaklaşınca ve oyun bitince kaşlarını çatar.
-- **Kedi** (`src/render/Cat.ts`): otururken nefes alır, başını oynatır, kuyruğunu sallar. Ara sıra kalkıp
-  oyun tahtasının arkasından atölyenin öbür yanına yürür (`walk1..2.webp`), orada oyalanır, döner ve
-  cadının eteğine sürünür (`rub1..2.webp`), sonra yanına oturur. Cadı o sırada ona dönüp gülümser.
-- **Okşama** (her aşamada): cadı çömelip kedisine uzanır, başını, sonra sırtını okşar
-  (`pet<aşama>_1..3.webp`); ayakta duran cadı ve oturan kedi bu karelere yumuşak geçişle döner.
-  Çömelmiş cadı tahta ile ekran kenarı arasına sığmazsa sahne kaydırılır ya da küçültülür.
-- Yürüme, sürünme ve okşama kareleri `tools/sheets/` altındaki sayfalardan `tools/make_pets.py` ile
-  ayıklanır: arka plan silinir, modelin zemin sandığı parlayan asa başları renk farkıyla geri eklenir,
-  `src/render/catArt.ts` (kare boyları, kedinin yeri, asa ucu) üretilir.
-- Katmanlar: `witch1..4.webp` (kedisiz cadı) ve `cat1..4.webp`, `figure1..4.webp`'den `tools/make_layers.py`
-  ile üretilir. Yüz, el, asa ucu ve kedi bilgileri `tools/faces.json`, `tools/hands.json`,
-  `tools/cat_boxes.json` dosyalarındadır; betik bunları `src/render/rig.ts` olarak yazar.
+- **Cadı** (`src/render/Witch.ts`): ayakta dururken hafifçe nefes alır, büyüde asasının başı parlar.
+  Her aşamanın ayakta duruşu kedisiz ilk karedir (`s<aşama>_stand.webp`).
+- **Okşama**: cadı eğilir, çömelir, eli kediye yaklaşır, başına dokunur, enseden sırtına geçip okşar,
+  sonra aynı yoldan kalkar (`s<aşama>_0..7.webp`). Kareler geçişsiz değişir. Kedi sürününce ve ara sıra
+  kendiliğinden olur.
+- **Kedi** (`src/render/Cat.ts`): cadının yanında oturur (`s<aşama>_cat.webp`, ilk kareden ayrılır).
+  Ara sıra kalkıp oyun tahtasının arkasından öbür yana yürür (`walk1..4.webp`), oyalanır, döner,
+  cadının eteğine yaklaşıp başını sürter (`rub1..4.webp`), birkaç adımla yerine oturur.
+- Kareler tahta ile ekran kenarı arasına sığacak biçimde yerleşir; ayna yerleşimde yatay çevrilir.
+- Dosyalar `cadi-kedi-hareketleri-v2` klasöründen `tools/make_anim.py` ile üretilir
+  (`public/assets/anim/<profil>/`, `src/render/animArt.ts`: kare boyu, ayak hizası, kedinin yeri,
+  etek kenarı, her karede asanın başı). Oyun yalnızca seçili cadının karelerini yükler.
 
 ## Cadılar (profiller)
 
@@ -76,9 +70,6 @@ Cadı ve kedi tek parça resimlerdir; ince bir ızgaraya bölünüp köşeleri h
 kendi taş takımı ve büyü rengi var. Cadı yaşlı başlar, seviye 4, 7 ve 10'da bir sonraki aşamaya dönüşür.
 
 - Cadı görselleri: `public/assets/profiles/<profil>/stage1..4.webp` (orijinal görseller `art/source/` içinde)
-- Dekupe cadı + kedi figürleri: `figure1..4.webp` (oyunda bunlardan ayrılan `witch*`/`cat*` katmanları kullanılır). Aşama görsellerinden arka planı
-  ayıklanarak üretilir (`tools/make_figures.py`; maskeler BiRefNet ve IS-Net modelleriyle çıkarıldı,
-  modellerin kopardığı asa parçaları betikte elle tamamlanır).
 - Arka planlar (her cadıya 3 tane, oyuncu seçer; seçim cadı başına hatırlanır): `public/assets/profiles/<profil>/bg1..3.jpg`
   - Orman: Eğrelti Serası, Meşe Kütüphanesi, Ay Işığında Huş Ormanı
   - Ay: Ametist Mağarası, Hilal Gölü, Yıldız Gözlemevi
