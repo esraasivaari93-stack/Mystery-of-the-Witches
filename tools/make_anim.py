@@ -1,7 +1,8 @@
 """Cadı ve kedi hareket karelerini oyun dosyalarına çevirir.
 
 Kaynak, ortak tuvalde çizilmiş saydam PNG'lerden oluşan klasördür (cadi-kedi-hareketleri-v2):
-  asama-<1..4>/<esmer|kizil|sarisin>/00-ayakta.png … 07-sirti-oksama.png   (1120x960)
+  asama-<1..4>/<esmer|kizil|sarisin>/{asa,asasiz}/00-ayakta.png … 07-sirti-oksama.png   (1120x960;
+      asa katmanı alta, asasız cadı ve kedi üste; eski tek katmanlı düzen de okunur)
   yuruyus/<kara|tekir|krem>/01..04.png, etege-surtunme/<…>/01..04.png        (896x800)
   hizalama.json (ayak ve kedi zemin hizası)
 
@@ -55,10 +56,20 @@ def split_cat(rgba):
     return w, c
 
 
+def load_frame(d, f):
+    """Kare ve (varsa) yalnız asa katmanı; asa cadının arkasında kalır."""
+    if os.path.isdir(f'{d}/asa'):
+        staff, body = load(f'{d}/asa/{f}.png'), load(f'{d}/asasiz/{f}.png')
+        comp = Image.alpha_composite(Image.fromarray(staff), Image.fromarray(body))
+        return np.asarray(comp), staff, body
+    a = load(f'{d}/{f}.png')
+    return a, None, a
+
+
 def staff_tip(rgba, wb):
-    """Asanın başı: figürün üst yarısındaki en parlak, doygun bölgenin ortası (kristal ya da küre)."""
+    """Asanın başı: verilen kutunun en parlak, doygun bölgesinin ortası (kristal ya da küre)."""
     x0, y0, x1, y1 = wb
-    sub = rgba[y0:y0 + (y1 - y0) // 2, x0:x1].astype(np.float32)
+    sub = rgba[y0:y1, x0:x1].astype(np.float32)
     rgb, a = sub[..., :3], sub[..., 3]
     lum = rgb.max(axis=2)
     sat = lum - rgb.min(axis=2)
@@ -81,11 +92,15 @@ for p, wname in WITCH.items():
     os.makedirs(out, exist_ok=True)
     A = {'stages': []}
     for s in range(1, 5):
-        fr = [load(f'{SRC}/asama-{s}/{wname}/{f}.png') for f in FRAMES]
+        L = [load_frame(f'{SRC}/asama-{s}/{wname}', f) for f in FRAMES]
+        fr = [l[0] for l in L]
         U = union([bbox(f[..., 3]) for f in fr])
         U = [max(0, U[0] - 4), max(0, U[1] - 4), U[2] + 4, U[3] + 4]
         for k, f in enumerate(fr): save(f, U, f'{out}/s{s}_{k}.webp', DS)
-        w, c = split_cat(fr[0])
+        staff0, body0 = L[0][1], L[0][2]
+        w, c = split_cat(body0)
+        if staff0 is not None:  # kedi asasız katmandan ayrılır, asa cadıya eklenir
+            w = np.asarray(Image.alpha_composite(Image.fromarray(staff0), Image.fromarray(w)))
         save(w, U, f'{out}/s{s}_stand.webp', DS)
         cb = bbox(c[..., 3])
         save(c, cb, f'{out}/s{s}_cat.webp', DS)
@@ -94,7 +109,12 @@ for p, wname in WITCH.items():
         feet = H[key]['ayak_hizasi_y']
         side = 1 if (cb[0] + cb[2]) / 2 > (wb[0] + wb[2]) / 2 else -1
         edge = skirt_edge(w, side, feet)
-        tips = [staff_tip(f, union([wb, bbox(f[..., 3], 128)])) for f in fr]
+        def tip(f, staff):
+            if staff is not None:
+                return staff_tip(staff, bbox(staff[..., 3], 128))
+            b = union([wb, bbox(f[..., 3], 128)])
+            return staff_tip(f, [b[0], b[1], b[2], b[1] + (b[3] - b[1]) // 2])
+        tips = [tip(f, l[1]) for f, l in zip(fr, L)]
         S = lambda x, o: round((x - o) * DS)
         A['stages'].append(dict(
             size=[round((U[2] - U[0]) * DS), round((U[3] - U[1]) * DS)],

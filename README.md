@@ -60,7 +60,9 @@ Cadı ve kedi, ortak tuvalde çizilmiş hareket karelerinden oynatılır; resiml
   Ara sıra kalkıp oyun tahtasının arkasından öbür yana yürür (`walk1..4.webp`), oyalanır, döner,
   cadının eteğine yaklaşıp başını sürter (`rub1..4.webp`), birkaç adımla yerine oturur.
 - Kareler tahta ile ekran kenarı arasına sığacak biçimde yerleşir; ayna yerleşimde yatay çevrilir.
-- Dosyalar `cadi-kedi-hareketleri-v2` klasöründen `tools/make_anim.py` ile üretilir
+- Dosyalar `cadi-kedi-katmanlari` klasöründen `tools/make_anim.py` ile üretilir. Her kare iki
+  katmandır: `asa` (yalnız asa, alta) ve `asasiz` (cadı ve kedi, üste); asa çömelirken dışa yatar
+  ve yüzü örtmez. Yürüme ve sürtünme kareleri `cadi-kedi-hareketleri-v2` klasöründendir
   (`public/assets/anim/<profil>/`, `src/render/animArt.ts`: kare boyu, ayak hizası, kedinin yeri,
   etek kenarı, her karede asanın başı). Oyun yalnızca seçili cadının karelerini yükler.
 
