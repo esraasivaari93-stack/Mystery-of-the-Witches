@@ -8,7 +8,7 @@ import { WARM_TINT, Witch, catLayerKey, stageRig } from './Witch';
 
 export const catWalkKey = (p: Profile, i: number) => `catwalk_${p.id}_${i}`;
 export const catRubKey = (p: Profile, i: number) => `catrub_${p.id}_${i}`;
-export const petKey = (p: Profile, i: number) => `pet_${p.id}_${i}`;
+export const petKey = (p: Profile, stage: number, i: number) => `pet_${p.id}_${stage}_${i}`;
 
 /** Okşama sırası: [kare, bekleme saniyesi]. 0 uzanır, 1 başını okşar, 2 sırtını okşar. */
 const PET_SEQ: [number, number][] = [
@@ -80,8 +80,8 @@ class Sitter {
 /**
  * Cadının kedisi. Çoğu zaman cadının yanında oturur; ara sıra kalkıp oyun
  * tahtasının arkasından atölyenin öbür yanına yürür, orada biraz oyalanır,
- * döner ve cadının eteklerine sürünür. İlk aşamada cadı çömelip kedisinin
- * başını ve sırtını okşar; sonraki aşamalarda ona dönüp gülümser.
+ * döner ve cadının eteklerine sürünür. Cadı ara sıra çömelip kedisinin
+ * başını ve sırtını okşar (her aşamanın kendi kareleriyle).
  */
 export class Cat {
   private readonly scene: Phaser.Scene;
@@ -94,7 +94,9 @@ export class Cat {
   private readonly walkShadow: Phaser.GameObjects.Image;
   private readonly walkers: Phaser.GameObjects.Image[];
   private readonly rubs: Phaser.GameObjects.Image[];
-  private readonly pets: Phaser.GameObjects.Image[];
+  private pets: Phaser.GameObjects.Image[] = [];
+  /** Okşama karelerinin ait olduğu aşama. */
+  private petStage = 0;
 
   private state: State = 'sit';
   private stateT = 0;
@@ -122,24 +124,30 @@ export class Cat {
     this.wait = 9 + Math.random() * 6;
     this.nextPet = this.t + 14 + Math.random() * 10;
 
-    const art = CAT_ART[profile.id];
     this.sitShadow = scene.add.image(0, 0, 'fx_shadow').setAlpha(0.6).setDepth(2);
     this.walkShadow = scene.add.image(0, WALK_Y - 1, 'fx_shadow').setAlpha(0).setDepth(2.5);
     this.walkers = [0, 1].map((i) =>
       scene.add.image(0, WALK_Y, catWalkKey(profile, i)).setOrigin(0.5, 1).setDepth(2.6).setTint(WARM_TINT).setAlpha(0),
     );
-    this.rubs = art.rub.map((_, i) =>
+    this.rubs = [0, 1].map((i) =>
       scene.add.image(0, 0, catRubKey(profile, i)).setOrigin(0.5, 1).setDepth(3.25).setTint(WARM_TINT).setAlpha(0),
     );
-    this.pets = [0, 1, 2].map((i) =>
-      scene.add.image(0, 0, petKey(profile, i)).setOrigin(0.5, 1).setDepth(3.1).setTint(WARM_TINT).setAlpha(0),
-    );
+    this.makePets(stage);
     this.sitter = this.makeSitter(stage);
 
     const tick = (_time: number, delta: number) => this.update(Math.min(delta, 50) / 1000);
     scene.events.on(Phaser.Scenes.Events.UPDATE, tick);
     scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => scene.events.off(Phaser.Scenes.Events.UPDATE, tick));
     this.update(0);
+  }
+
+  /** Aşamanın okşama kareleri (cadının o aşamadaki hâliyle çizildi). */
+  private makePets(stage: number) {
+    this.pets.forEach((p) => p.destroy());
+    this.petStage = stage;
+    this.pets = [0, 1, 2].map((i) =>
+      this.scene.add.image(0, 0, petKey(this.profile, stage, i)).setOrigin(0.5, 1).setDepth(3.1).setTint(WARM_TINT).setAlpha(0),
+    );
   }
 
   private makeSitter(stage: number) {
@@ -163,6 +171,7 @@ export class Cat {
   /** Cadı dönüşünce kedi de yeni aşamanın resmine geçer. */
   transform(stage: number) {
     this.stopPet();
+    this.makePets(stage);
     const old = this.sitter;
     this.oldSitter?.puppet.destroy();
     this.oldSitter = old;
@@ -194,9 +203,9 @@ export class Cat {
     if (this.state === 'pet') this.go('sit');
   }
 
-  /** Okşama yalnızca ilk aşamada var (kareler yaşlı cadıyla çizildi). */
+  /** Dönüşüm sürerken okşanmaz. */
   private canPet() {
-    return this.witch.stage === 0 && !this.oldSitter;
+    return !this.oldSitter && this.petStage === this.witch.stage;
   }
 
   // ------------------------------------------------------------ davranış
@@ -238,7 +247,7 @@ export class Cat {
           this.witch.lookAtCat(true);
           break;
         }
-        // Ara sıra cadı kedisine bakıp gülümser; ilk aşamada çömelip onu okşar
+        // Ara sıra cadı kedisine bakıp gülümser, ya da çömelip onu okşar
         if (t > this.nextPet && this.canPet() && this.stateT > 3) {
           this.nextPet = t + 22 + Math.random() * 16;
           this.go('pet');
@@ -351,7 +360,7 @@ export class Cat {
         img.setAlpha(0);
         return;
       }
-      const [w, h] = art.rub[i];
+      const [w, h] = art.rub;
       const s = (sh * 0.94) / h;
       // Kedi cadıya bakar; burnu oturan kedinin cadı tarafındaki kenarına gelir
       const toWitch = -side;
@@ -388,18 +397,29 @@ export class Cat {
 
   /** Okşama karelerinin ekrandaki ölçeği ve yeri: kareler kediyi oturan kedinin üstüne oturtur. */
   private petPlace() {
-    const pa = CAT_ART[this.profile.id].pet;
+    const pa = CAT_ART[this.profile.id].pet[this.petStage];
     const [hx, hy] = this.home();
     const [, sh] = this.sitSize();
     const [cx0, cy0, cx1, cy1] = pa.cat;
-    const s = sh / (cy1 - cy0);
+    const [W, H] = pa.size;
     const side = this.witch.catSide();
     const catMid = (cx0 + cx1) / 2;
-    const cx = hx + (pa.size[0] / 2 - catMid) * s * side;
-    const by = hy + (pa.size[1] - cy1) * s;
-    const toScreen = (x: number, y: number): [number, number] => [hx + (x - catMid) * s * side, by - (pa.size[1] - y) * s];
+    // Kedi, oturan kedinin boyunda ve yerinde; çömelmiş cadı tahta ile ekran kenarı
+    // arasına sığmıyorsa sahne kaydırılır, gerekirse küçültülür.
+    const L = this.L;
+    const edge = FRAME_PAD + FRAME_ORN;
+    const [a, b] = L.witchX < L.boardX ? [6, L.boardX - edge - 4] : [L.boardR + edge + 4, L.W - 6];
+    const s = Math.min(sh / (cy1 - cy0), (b - a) / W);
+    let ox = hx;
+    const left = Math.min(ox - catMid * s * side, ox + (W - catMid) * s * side);
+    if (left < a) ox += a - left;
+    else if (left + W * s > b) ox -= left + W * s - b;
+    const cx = ox + (W / 2 - catMid) * s * side;
+    const by = hy + (H - cy1) * s;
+    const toScreen = (x: number, y: number): [number, number] => [ox + (x - catMid) * s * side, by - (H - y) * s];
     return { s, cx, by, side, toScreen };
   }
+
 
   private updatePet(dt: number) {
     const T = this.stateT;
@@ -442,7 +462,7 @@ export class Cat {
         .setPosition(cx, by)
         .setAlpha(vis * alphas[i]);
     });
-    const tips = CAT_ART[this.profile.id].pet.tips;
+    const tips = CAT_ART[this.profile.id].pet[this.petStage].tips;
     let tx = 0;
     let ty = 0;
     alphas.forEach((a, i) => {
