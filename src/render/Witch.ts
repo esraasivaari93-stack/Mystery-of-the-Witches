@@ -113,6 +113,8 @@ export class Witch {
   private lookTarget = 0;
   private lift = 0;
   private gust = 0;
+  /** Cadı çömelip kediyi okşarken asanın ucu (okşama karesinde). */
+  private tipAt: [number, number] | null = null;
 
   constructor(scene: Phaser.Scene, profile: Profile, stage: number, L: GameLayout) {
     this.scene = scene;
@@ -343,8 +345,19 @@ export class Witch {
     });
   }
 
+  /** Ayakta duran figürün görünürlüğü (okşama karesine geçerken söner). */
+  setStanding(alpha: number) {
+    this.body.puppet.mesh.setAlpha(alpha);
+  }
+
+  /** Okşama sırasında asa ucunun yeri; null ayakta duran figüre döner. */
+  setTipOverride(at: [number, number] | null) {
+    this.tipAt = at;
+  }
+
   /** Asanın ucunun ekran koordinatı (el hareketini izler). */
   tip(): [number, number] {
+    if (this.tipAt) return this.tipAt;
     const b = this.body;
     const r = b.rig;
     const [tx, ty] = r.tip;

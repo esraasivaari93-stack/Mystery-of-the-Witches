@@ -617,6 +617,7 @@ export class GameScene extends Phaser.Scene {
     this.paused = true;
     this.core.setSoftDrop(false);
     this.registry.set('transitioning', true);
+    this.cat.stopPet();
     this.witch.vanish(650);
     this.time.delayedCall(420, () => {
       this.cameras.main.fadeOut(380, 255, 214, 150);

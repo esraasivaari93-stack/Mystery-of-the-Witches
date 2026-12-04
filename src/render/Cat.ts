@@ -2,24 +2,25 @@ import Phaser from 'phaser';
 import { BOARD_W, FRAME_ORN, FRAME_PAD, GameLayout, SIDE_W } from './layout';
 import { Puppet, gridLines, smooth } from './Puppet';
 import { Profile } from './profiles';
+import { CAT_ART } from './catArt';
 import { StageRig } from './rig';
 import { WARM_TINT, Witch, catLayerKey, stageRig } from './Witch';
 
-/** Arka planda yürüyen kedinin kürk renkleri (gövde, gölge tarafı, kenar ışığı). */
-const FUR: Record<string, [number, number, number]> = {
-  forest: [0xa45a26, 0x6a3510, 0xe09a56],
-  moon: [0x1b151f, 0x0b080d, 0x6a5878],
-  sun: [0xd8c49a, 0xa48c62, 0xfff0cc],
-};
+export const catWalkKey = (p: Profile, i: number) => `catwalk_${p.id}_${i}`;
+export const catRubKey = (p: Profile, i: number) => `catrub_${p.id}_${i}`;
+export const petKey = (p: Profile, i: number) => `pet_${p.id}_${i}`;
 
-/** Gözlerin karanlıkta parlayan rengi. */
-const EYE: Record<string, number> = { forest: 0xc8e060, moon: 0xd9c040, sun: 0xe8b040 };
+/** Okşama sırası: [kare, bekleme saniyesi]. 0 uzanır, 1 başını okşar, 2 sırtını okşar. */
+const PET_SEQ: [number, number][] = [
+  [0, 0.9], [1, 1.5], [0, 0.45], [1, 1.3], [2, 2.1], [1, 1.0], [0, 0.7],
+];
+const PET_FADE = 0.24;
 
 /** Yürüyen kedinin zemindeki çizgisi (cadının ayaklarından biraz geride). */
 const WALK_Y = 650;
 const WALK_SPEED = 66;
 
-type State = 'sit' | 'leave' | 'walk' | 'linger' | 'return' | 'rub';
+type State = 'sit' | 'leave' | 'walk' | 'linger' | 'return' | 'rub' | 'pet';
 
 /** Oturan kedinin resmi; ızgarada bükülerek nefes alır, başını oynatır, kuyruğunu sallar. */
 class Sitter {
@@ -79,8 +80,8 @@ class Sitter {
 /**
  * Cadının kedisi. Çoğu zaman cadının yanında oturur; ara sıra kalkıp oyun
  * tahtasının arkasından atölyenin öbür yanına yürür, orada biraz oyalanır,
- * döner, cadının eteklerinin arkasından çıkıp yanına oturur ve eteğine sürünür.
- * Cadı o sırada ona dönüp gülümser.
+ * döner ve cadının eteklerine sürünür. İlk aşamada cadı çömelip kedisinin
+ * başını ve sırtını okşar; sonraki aşamalarda ona dönüp gülümser.
  */
 export class Cat {
   private readonly scene: Phaser.Scene;
@@ -90,8 +91,10 @@ export class Cat {
   private sitter: Sitter;
   private oldSitter: Sitter | null = null;
   private readonly sitShadow: Phaser.GameObjects.Image;
-  private readonly g: Phaser.GameObjects.Graphics;
   private readonly walkShadow: Phaser.GameObjects.Image;
+  private readonly walkers: Phaser.GameObjects.Image[];
+  private readonly rubs: Phaser.GameObjects.Image[];
+  private readonly pets: Phaser.GameObjects.Image[];
 
   private state: State = 'sit';
   private stateT = 0;
@@ -105,9 +108,11 @@ export class Cat {
   private walkAlpha = 0;
   private targetX = 0;
   private lingerFor = 0;
-  /** Oturan kedinin cadıya doğru kayması ve eğilmesi. */
-  private rub = 0;
   private nextGlance = 6;
+  private nextPet = 0;
+  /** Cadının ayakta duran hâlinin görünürlüğü (okşamada söner). */
+  private standAlpha = 1;
+  private pendingPet = false;
 
   constructor(scene: Phaser.Scene, profile: Profile, stage: number, L: GameLayout, witch: Witch) {
     this.scene = scene;
@@ -115,10 +120,20 @@ export class Cat {
     this.L = L;
     this.witch = witch;
     this.wait = 9 + Math.random() * 6;
+    this.nextPet = this.t + 14 + Math.random() * 10;
 
+    const art = CAT_ART[profile.id];
     this.sitShadow = scene.add.image(0, 0, 'fx_shadow').setAlpha(0.6).setDepth(2);
     this.walkShadow = scene.add.image(0, WALK_Y - 1, 'fx_shadow').setAlpha(0).setDepth(2.5);
-    this.g = scene.add.graphics().setDepth(2.6);
+    this.walkers = [0, 1].map((i) =>
+      scene.add.image(0, WALK_Y, catWalkKey(profile, i)).setOrigin(0.5, 1).setDepth(2.6).setTint(WARM_TINT).setAlpha(0),
+    );
+    this.rubs = art.rub.map((_, i) =>
+      scene.add.image(0, 0, catRubKey(profile, i)).setOrigin(0.5, 1).setDepth(3.25).setTint(WARM_TINT).setAlpha(0),
+    );
+    this.pets = [0, 1, 2].map((i) =>
+      scene.add.image(0, 0, petKey(profile, i)).setOrigin(0.5, 1).setDepth(3.1).setTint(WARM_TINT).setAlpha(0),
+    );
     this.sitter = this.makeSitter(stage);
 
     const tick = (_time: number, delta: number) => this.update(Math.min(delta, 50) / 1000);
@@ -139,8 +154,15 @@ export class Cat {
     return this.witch.toScreen((x0 + x1) / 2, y1, rig);
   }
 
+  /** Oturan kedinin ekrandaki boyu ve eni. */
+  private sitSize(): [number, number] {
+    const [x0, y0, x1, y1] = this.sitter.rig.cat;
+    return [(x1 - x0) * this.witch.scale, (y1 - y0) * this.witch.scale];
+  }
+
   /** Cadı dönüşünce kedi de yeni aşamanın resmine geçer. */
   transform(stage: number) {
+    this.stopPet();
     const old = this.sitter;
     this.oldSitter?.puppet.destroy();
     this.oldSitter = old;
@@ -160,12 +182,21 @@ export class Cat {
     });
   }
 
-  /** Görünür olmayan bir yerdeyse kediyi hemen yanına oturtur (yer değiştirmede). */
-  setVisible(on: boolean) {
-    this.sitter.puppet.mesh.setVisible(on);
-    this.g.setVisible(on);
-    this.sitShadow.setVisible(on);
-    this.walkShadow.setVisible(on);
+  /** Okşamayı hemen bitirir (cadı yer değiştirmeden önce). */
+  stopPet() {
+    if (this.state !== 'pet' && this.standAlpha >= 1) return;
+    this.pets.forEach((p) => p.setAlpha(0));
+    this.standAlpha = 1;
+    this.witch.setStanding(1);
+    this.witch.setTipOverride(null);
+    this.sitter.puppet.mesh.setAlpha(1);
+    this.pendingPet = false;
+    if (this.state === 'pet') this.go('sit');
+  }
+
+  /** Okşama yalnızca ilk aşamada var (kareler yaşlı cadıyla çizildi). */
+  private canPet() {
+    return this.witch.stage === 0 && !this.oldSitter;
   }
 
   // ------------------------------------------------------------ davranış
@@ -195,12 +226,25 @@ export class Cat {
     this.stateT += dt;
     const t = this.t;
     const mesh = this.sitter.puppet.mesh;
-    const toWitch = -this.witch.catSide();
+    const side = this.witch.catSide();
+    let rubVis = 0;
+    let rubPush = 0;
 
     switch (this.state) {
       case 'sit':
-        this.rub = Math.max(0, this.rub - dt * 2);
-        // Ara sıra cadı kedisine bakıp gülümser
+        if (this.pendingPet && this.stateT > 0.6 && this.canPet()) {
+          this.pendingPet = false;
+          this.go('pet');
+          this.witch.lookAtCat(true);
+          break;
+        }
+        // Ara sıra cadı kedisine bakıp gülümser; ilk aşamada çömelip onu okşar
+        if (t > this.nextPet && this.canPet() && this.stateT > 3) {
+          this.nextPet = t + 22 + Math.random() * 16;
+          this.go('pet');
+          this.witch.lookAtCat(true);
+          break;
+        }
         if (t > this.nextGlance) {
           this.nextGlance = t + 9 + Math.random() * 9;
           this.witch.lookAtCat(true);
@@ -216,7 +260,7 @@ export class Cat {
         const p = Math.min(1, this.stateT / 0.6);
         mesh.setAlpha(1 - p);
         if (p >= 1) {
-          this.x = this.L.witchX + this.witch.catSide() * 10;
+          this.x = this.L.witchX + side * 10;
           this.targetX = this.farPoint();
           this.dir = this.targetX > this.x ? 1 : -1;
           this.go('walk');
@@ -244,151 +288,179 @@ export class Cat {
       case 'linger':
         this.walking = Math.max(0, this.walking - dt * 3);
         if (this.stateT > this.lingerFor) {
-          this.targetX = this.L.witchX + this.witch.catSide() * 10;
+          this.targetX = this.L.witchX + side * 10;
           this.dir = this.targetX > this.x ? 1 : -1;
           this.go('return');
         }
         break;
       case 'rub': {
-        // Yürüyen kedi eteklerin arkasında kaybolur, resimdeki kedi yanında belirir ve sürünür
+        // Yürüyen kedi eteklerin arkasında kaybolur, cadının yanından çıkıp eteğine sürünür,
+        // sonra yanına oturur.
+        const T = this.stateT;
         this.walkAlpha = Math.max(0, this.walkAlpha - dt * 4);
         this.walking = Math.max(0, this.walking - dt * 3);
-        mesh.setAlpha(Math.min(1, this.stateT / 0.5));
-        const rubT = this.stateT - 0.5;
-        this.rub = rubT > 0 && rubT < 3.4 ? 0.5 - 0.5 * Math.cos((rubT / 3.4) * Math.PI * 6) : Math.max(0, this.rub - dt * 2);
-        if (this.stateT > 4.6) {
+        rubVis = smooth(0.25, 0.7, T) * (1 - smooth(3.9, 4.5, T));
+        rubPush = 0.5 - 0.5 * Math.cos(Math.max(0, T - 0.7) * Math.PI * 1.45);
+        mesh.setAlpha(smooth(3.9, 4.5, T));
+        if (T > 4.6) {
           this.wait = 16 + Math.random() * 14;
           this.go('sit');
-          this.scene.time.delayedCall(800, () => this.witch.lookAtCat(false));
+          if (this.canPet()) this.pendingPet = true;
+          else this.scene.time.delayedCall(1200, () => this.witch.lookAtCat(false));
         }
         break;
       }
+      case 'pet':
+        this.updatePet(dt);
+        break;
     }
 
     // Oturan kedi
-    const slideIn = this.state === 'leave' ? Math.min(1, this.stateT / 0.6) : this.state === 'rub' ? 1 - Math.min(1, this.stateT / 0.5) : 0;
     const [hx, hy] = this.home();
-    const sx = hx + toWitch * (slideIn * 26 + this.rub * 7) * this.witch.scale;
-    mesh.setPosition(sx, hy).setRotation(toWitch * this.rub * 0.07);
-    const sitVisible = mesh.alpha > 0.01;
-    const w = (this.sitter.rig.cat[2] - this.sitter.rig.cat[0]) * this.witch.scale;
-    this.sitShadow.setPosition(sx, hy - 2).setDisplaySize(w * 1.2, 16).setAlpha(0.6 * mesh.alpha).setVisible(sitVisible);
+    const slideIn = this.state === 'leave' ? Math.min(1, this.stateT / 0.6) : 0;
+    const sx = hx - side * slideIn * 26 * this.witch.scale;
+    mesh.setPosition(sx, hy);
+    const [sw, sh] = this.sitSize();
+    const shadowA = Math.max(mesh.alpha, rubVis);
+    this.sitShadow.setPosition(sx, hy - 2).setDisplaySize(sw * 1.2, 16).setAlpha(0.6 * shadowA).setVisible(shadowA > 0.01);
     const flip = this.witch.flip;
-    const headAng = (Math.sin(t * 0.7) * 0.05 + Math.sin(t * 1.9) * 0.02) + toWitch * flip * this.rub * 0.12;
-    const tailAmp = 0.35 + 0.5 * Math.max(0, Math.sin(t * 0.31)) + this.rub * 0.8;
-    this.sitter.pose(t, headAng, tailAmp, Math.sin(t * 2.4));
+    const headAng = Math.sin(t * 0.7) * 0.05 + Math.sin(t * 1.9) * 0.02;
+    const tailAmp = 0.35 + 0.5 * Math.max(0, Math.sin(t * 0.31));
+    this.sitter.pose(t, headAng * flip, tailAmp, Math.sin(t * 2.4));
     if (this.oldSitter) {
       const [ox, oy] = this.home(this.oldSitter.rig);
       this.oldSitter.puppet.mesh.setPosition(ox, oy);
       this.oldSitter.pose(t, headAng, tailAmp, Math.sin(t * 2.4));
     }
 
-    // Arka planda yürüyen kedi
-    this.phase += dt * (this.walking * 7.5);
-    this.drawWalker();
+    this.drawRub(hx, hy, sw, sh, side, rubVis, rubPush);
+    this.phase += dt * this.walking * 7.5;
+    this.drawWalker(sh);
   }
 
-  private drawWalker() {
-    const g = this.g;
-    g.clear();
-    const a = this.walkAlpha;
-    this.walkShadow.setAlpha(0.45 * a).setPosition(this.x, WALK_Y - 1).setDisplaySize(96, 12);
-    if (a <= 0.01) return;
-    const [fur, shade, rim] = FUR[this.profile.id] ?? FUR.forest;
-    const s = 78; // gövde boyu (piksel)
-    const d = this.dir;
-    const x0 = this.x;
-    const y0 = WALK_Y;
-    const ph = this.phase;
-    const wk = this.walking;
-    const P = (u: number, v: number): [number, number] => [x0 + u * s * d, y0 - v * s];
-    const bob = Math.abs(Math.sin(ph)) * 0.018 * wk;
-    const t = this.t;
-
-    // Bacaklar: karşılıklı adımlar; uzaktakiler koyu
-    const leg = (hipU: number, off: number, color: number, alpha: number) => {
-      const swing = Math.sin(ph + off) * 0.13 * wk;
-      const lift = Math.max(0, Math.cos(ph + off)) * 0.06 * wk;
-      const [hx, hy] = P(hipU, 0.4 + bob);
-      const [kx, ky] = P(hipU + swing * 0.5 + (hipU < 0 ? -0.04 : 0.02), 0.2 + lift);
-      const [fx, fy] = P(hipU + swing, lift * 0.6);
-      g.lineStyle(s * 0.075, color, alpha);
-      g.beginPath();
-      g.moveTo(hx, hy);
-      g.lineTo(kx, ky);
-      g.lineTo(fx, fy);
-      g.strokePath();
-      g.fillStyle(color, alpha).fillCircle(fx + d * s * 0.02, fy - s * 0.015, s * 0.045);
-    };
-    leg(0.3, Math.PI, shade, a);
-    leg(-0.3, 0, shade, a);
-
-    // Kuyruk: gövdenin arkasından yukarı kıvrılır, yürürken salınır
-    const sway = Math.sin(t * 2.1) * 0.08 + Math.sin(ph * 0.5) * 0.05 * wk;
-    const curve = new Phaser.Curves.CubicBezier(
-      new Phaser.Math.Vector2(...P(-0.42, 0.5 + bob)),
-      new Phaser.Math.Vector2(...P(-0.72, 0.52 + sway)),
-      new Phaser.Math.Vector2(...P(-0.78 + sway, 0.95)),
-      new Phaser.Math.Vector2(...P(-0.6 + sway * 1.5, 1.05 + sway * 0.3)),
-    );
-    const pts = curve.getPoints(18);
-    pts.forEach((p, i) => {
-      const r = s * (0.06 - 0.03 * (i / pts.length));
-      g.fillStyle(fur, a).fillCircle(p.x, p.y, r);
+  /** Eteğe sürünen kedi: kareler arasında yumuşak geçiş, başını eteğe doğru iter. */
+  private drawRub(hx: number, hy: number, sw: number, sh: number, side: 1 | -1, vis: number, push: number) {
+    const art = CAT_ART[this.profile.id];
+    const n = this.rubs.length;
+    // Kareler sırayla: her biri ~0.9 sn, aralarında 0.3 sn geçiş
+    const u = Math.max(0, this.stateT - 0.7) / 0.9;
+    const k = Math.floor(u) % n;
+    const f = n > 1 ? smooth(0.65, 1, u - Math.floor(u)) : 0;
+    this.rubs.forEach((img, i) => {
+      if (vis <= 0.001) {
+        img.setAlpha(0);
+        return;
+      }
+      const [w, h] = art.rub[i];
+      const s = (sh * 0.94) / h;
+      // Kedi cadıya bakar; burnu oturan kedinin cadı tarafındaki kenarına gelir
+      const toWitch = -side;
+      const nose = hx + toWitch * (sw * 0.5 + 4 + push * 5 * this.witch.scale);
+      const enter = (1 - smooth(0.25, 0.9, this.stateT)) * 30;
+      img
+        .setScale(s)
+        .setFlipX(toWitch < 0)
+        .setPosition(nose - toWitch * (w * s * 0.5 + enter), hy + 2)
+        .setRotation(toWitch * push * 0.03);
+      const a = i === k ? 1 - f : i === (k + 1) % n ? f : 0;
+      img.setAlpha(vis * (n > 1 ? a : 1));
     });
+  }
 
-    // Gövde: sırtı kavisli, göğsü dolgun, karnı hafif sarkık yumuşak bir siluet
-    const body = (pts: [number, number][]) =>
-      new Phaser.Curves.Spline(pts.map(([u, v]) => new Phaser.Math.Vector2(...P(u, v + bob)))).getPoints(48);
-    const outline = body([
-      [0.5, 0.62], [0.3, 0.64], [0.0, 0.6], [-0.3, 0.63], [-0.47, 0.56], [-0.5, 0.42],
-      [-0.4, 0.3], [-0.15, 0.27], [0.12, 0.27], [0.36, 0.3], [0.5, 0.42], [0.5, 0.62],
-    ]);
-    g.fillStyle(fur, a).fillPoints(outline, true);
-    g.lineStyle(1.2, shade, a * 0.8).strokePoints(outline, true);
-    // Sırttaki ışık, karındaki gölge
-    g.fillStyle(rim, a * 0.28).fillPoints(
-      body([[0.4, 0.6], [0.1, 0.6], [-0.2, 0.58], [-0.42, 0.53], [-0.2, 0.55], [0.1, 0.56], [0.4, 0.6]]),
-      true,
-    );
-    g.fillStyle(shade, a * 0.45).fillPoints(body([[0.35, 0.32], [0.1, 0.28], [-0.2, 0.28], [-0.38, 0.32], [-0.1, 0.36], [0.2, 0.36], [0.35, 0.32]]), true);
-    // Tekir çizgiler
-    if (this.profile.id !== 'moon') {
-      g.lineStyle(s * 0.03, shade, a * 0.55);
-      for (const u of [-0.34, -0.2, -0.06, 0.08, 0.22]) {
-        const [x1, y1] = P(u + 0.02, 0.6 + bob);
-        const [x2, y2] = P(u - 0.03, 0.43 + bob);
-        g.lineBetween(x1, y1, x2, y2);
+  /** Arka planda yürüyen kedi: iki adım karesi, hafif inip kalkma. */
+  private drawWalker(sitH: number) {
+    const art = CAT_ART[this.profile.id];
+    const a = this.walkAlpha;
+    const s = (sitH * 0.98) / art.walk[1];
+    this.walkShadow.setAlpha(0.45 * a).setPosition(this.x, WALK_Y - 1).setDisplaySize(art.walk[0] * s * 0.9, 12);
+    const step = Math.floor(this.phase / 1.6) % 2;
+    const bob = this.walking * Math.abs(Math.sin(this.phase * (Math.PI / 1.6))) * 1.2;
+    this.walkers.forEach((img, i) => {
+      img
+        .setScale(s)
+        .setFlipX(this.dir < 0)
+        .setPosition(this.x, WALK_Y - bob)
+        .setAlpha(a > 0.01 && i === (this.walking > 0.3 ? step : 0) ? a : 0);
+    });
+  }
+
+  // ------------------------------------------------------------ okşama
+
+  /** Okşama karelerinin ekrandaki ölçeği ve yeri: kareler kediyi oturan kedinin üstüne oturtur. */
+  private petPlace() {
+    const pa = CAT_ART[this.profile.id].pet;
+    const [hx, hy] = this.home();
+    const [, sh] = this.sitSize();
+    const [cx0, cy0, cx1, cy1] = pa.cat;
+    const s = sh / (cy1 - cy0);
+    const side = this.witch.catSide();
+    const catMid = (cx0 + cx1) / 2;
+    const cx = hx + (pa.size[0] / 2 - catMid) * s * side;
+    const by = hy + (pa.size[1] - cy1) * s;
+    const toScreen = (x: number, y: number): [number, number] => [hx + (x - catMid) * s * side, by - (pa.size[1] - y) * s];
+    return { s, cx, by, side, toScreen };
+  }
+
+  private updatePet(dt: number) {
+    const T = this.stateT;
+    const total = PET_SEQ.reduce((a, [, d]) => a + d, 0) + PET_FADE * (PET_SEQ.length - 1);
+    const IN = 0.55;
+    // Ayakta duran cadı ve oturan kedi söner, çömelmiş cadı belirir (ve sonunda tersi)
+    const stand = 1 - smooth(0, IN, T) + smooth(IN + total, IN * 2 + total, T);
+    this.standAlpha = stand;
+    this.witch.setStanding(stand);
+    this.sitter.puppet.mesh.setAlpha(stand);
+
+    // Sıradaki karelerin görünürlüğü
+    const alphas = [0, 0, 0];
+    let u = T - IN;
+    if (u < 0) alphas[PET_SEQ[0][0]] = 1;
+    else {
+      for (let i = 0; i < PET_SEQ.length; i++) {
+        const [fr, hold] = PET_SEQ[i];
+        if (u <= hold || i === PET_SEQ.length - 1) {
+          alphas[fr] = 1;
+          break;
+        }
+        u -= hold;
+        if (u < PET_FADE) {
+          const f = smooth(0, 1, u / PET_FADE);
+          alphas[fr] += 1 - f;
+          alphas[PET_SEQ[i + 1][0]] += f;
+          break;
+        }
+        u -= PET_FADE;
       }
     }
+    const vis = 1 - stand;
+    const { s, cx, by, side, toScreen } = this.petPlace();
+    const breath = 1 + 0.006 * Math.sin(this.t * 1.75);
+    this.pets.forEach((img, i) => {
+      img
+        .setScale(s, s * breath)
+        .setFlipX(side < 0)
+        .setPosition(cx, by)
+        .setAlpha(vis * alphas[i]);
+    });
+    const tips = CAT_ART[this.profile.id].pet.tips;
+    let tx = 0;
+    let ty = 0;
+    alphas.forEach((a, i) => {
+      tx += tips[i][0] * a;
+      ty += tips[i][1] * a;
+    });
+    this.witch.setTipOverride(vis > 0.5 ? toScreen(tx, ty) : null);
+    if (Math.floor((T - dt) / 3) !== Math.floor(T / 3)) this.witch.lookAtCat(true);
 
-    // Yakın bacaklar
-    leg(0.32, 0, fur, a);
-    leg(-0.28, Math.PI, fur, a);
-
-    // Boyun ve baş; yürürken hafifçe iner kalkar, dururken etrafa bakar
-    const look = (1 - wk) * Math.sin(t * 0.8) * 0.05;
-    const nod = Math.sin(ph * 2) * 0.012 * wk;
-    const [nkx, nky] = P(0.45, 0.6 + bob);
-    const [hdx, hdy] = P(0.6 + look, 0.74 + bob + nod);
-    g.lineStyle(s * 0.22, fur, a).lineBetween(nkx, nky, hdx, hdy);
-    g.fillStyle(fur, a).fillEllipse(hdx, hdy, s * 0.3, s * 0.27);
-    const [mzx, mzy] = P(0.71 + look, 0.7 + bob + nod);
-    g.fillEllipse(mzx, mzy, s * 0.13, s * 0.1);
-    g.fillStyle(rim, a * 0.25).fillEllipse(mzx, mzy + s * 0.02, s * 0.09, s * 0.05);
-    g.fillStyle(shade, a * 0.9).fillCircle(mzx + d * s * 0.055, mzy - s * 0.005, s * 0.014);
-    // Kulaklar
-    const ear = (u: number) => {
-      const [ax, ay] = P(0.6 + look + u - 0.06, 0.82 + bob + nod);
-      const [bx2, by2] = P(0.6 + look + u, 1.0 + bob + nod);
-      const [cx, cy] = P(0.6 + look + u + 0.06, 0.84 + bob + nod);
-      g.fillStyle(fur, a).fillTriangle(ax, ay, bx2, by2, cx, cy);
-      g.fillStyle(rim, a * 0.3).fillTriangle(ax, ay, bx2, by2, (ax + cx) / 2, (ay + cy) / 2);
-    };
-    ear(-0.07);
-    ear(0.07);
-    // Karanlıkta parlayan göz
-    const [ex, ey] = P(0.69 + look, 0.77 + bob + nod);
-    g.fillStyle(EYE[this.profile.id] ?? 0xd9c040, a * 0.95).fillCircle(ex, ey, s * 0.025);
+    if (T > IN * 2 + total) {
+      this.pets.forEach((img) => img.setAlpha(0));
+      this.witch.setStanding(1);
+      this.witch.setTipOverride(null);
+      this.standAlpha = 1;
+      this.sitter.puppet.mesh.setAlpha(1);
+      this.wait = Math.max(this.wait, 10 + Math.random() * 8);
+      this.go('sit');
+      this.scene.time.delayedCall(600, () => this.witch.lookAtCat(false));
+    }
   }
 }

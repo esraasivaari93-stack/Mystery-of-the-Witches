@@ -58,9 +58,14 @@ Cadı ve kedi tek parça resimlerdir; ince bir ızgaraya bölünüp köşeleri h
   Yüz: göz kırpar, gülümser (ağız kenarları ve yanaklar kalkar, gözler kısılır), şaşırınca kaşları kalkar,
   taşlar tepeye yaklaşınca ve oyun bitince kaşlarını çatar.
 - **Kedi** (`src/render/Cat.ts`): otururken nefes alır, başını oynatır, kuyruğunu sallar. Ara sıra kalkıp
-  oyun tahtasının arkasından atölyenin öbür yanına yürür, orada oyalanır, döner; cadının eteklerinin
-  arkasından çıkıp yanına oturur ve eteğine sürünür. Cadı o sırada başını ona eğip gülümser.
-  Yürürken arka planda görünen kedi kodla çizilir (resimlerde yalnızca oturan kedi var).
+  oyun tahtasının arkasından atölyenin öbür yanına yürür (`walk1..2.webp`), orada oyalanır, döner ve
+  cadının eteğine sürünür (`rub1..2.webp`), sonra yanına oturur. Cadı o sırada ona dönüp gülümser.
+- **Okşama** (ilk aşama): cadı çömelip kedisine uzanır, başını, sonra sırtını okşar (`pet1..3.webp`);
+  ayakta duran cadı ile oturan kedi bu karelere yumuşak geçişle döner. Kareler yaşlı cadıyla çizildiği için
+  sonraki aşamalarda cadı yalnızca kediye dönüp gülümser.
+- Yürüme, sürünme ve okşama kareleri `tools/sheets/` altındaki iki sayfadan `tools/make_pets.py` ile
+  ayıklanır (arka plan ve sürünme karelerindeki etek/çizme parçaları temizlenir, `src/render/catArt.ts`
+  üretilir). Ay kedisinin ikinci sürünme karesi çizmeyle iç içe olduğu için kullanılmadı.
 - Katmanlar: `witch1..4.webp` (kedisiz cadı) ve `cat1..4.webp`, `figure1..4.webp`'den `tools/make_layers.py`
   ile üretilir. Yüz, el, asa ucu ve kedi bilgileri `tools/faces.json`, `tools/hands.json`,
   `tools/cat_boxes.json` dosyalarındadır; betik bunları `src/render/rig.ts` olarak yazar.
