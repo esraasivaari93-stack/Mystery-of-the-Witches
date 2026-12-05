@@ -29,6 +29,13 @@ export function queueStage(scene: Phaser.Scene, p: Profile, stage: number) {
   queueSheets(scene, stagePrefix(p.id, stage), `assets/anim/${p.id}/s${stage + 1}`, ANIM_ART[p.id].stages[stage].sheet);
 }
 
+/** Aşamanın bütün kare sayfaları yüklü mü. */
+export function stageLoaded(scene: Phaser.Scene, p: Profile, stage: number) {
+  const n = ANIM_ART[p.id].stages[stage].sheet.n;
+  for (let k = 0; k < n; k++) if (!scene.textures.exists(`${stagePrefix(p.id, stage)}_${k}`)) return false;
+  return true;
+}
+
 /** Gerekmeyen aşamaların dokularını bellekten atar. */
 export function dropStages(scene: Phaser.Scene, p: Profile, keep: number[]) {
   for (const id of Object.keys(ANIM_ART)) {

@@ -22,7 +22,7 @@ import {
   mirrorLayout,
 } from '../render/layout';
 import { Cat, queueCat } from '../render/Cat';
-import { Witch, dropStages, queueStage } from '../render/Witch';
+import { Witch, dropStages, queueStage, stageLoaded } from '../render/Witch';
 import {
   Profile,
   backgroundKey,
@@ -55,7 +55,6 @@ interface GameSceneData {
   /** Cadı sağda, gösterge sütunu solda. Her seviyede taraflar değişir. */
   mirrored?: boolean;
   /** Seviye atlayıp yer değiştirdikten sonra yeni yerinde belirme. */
-  arrive?: { fromStage: number };
 }
 
 interface CollapseAnim {
@@ -79,7 +78,6 @@ export class GameScene extends Phaser.Scene {
   private witch!: Witch;
   private cat!: Cat;
   /** Seviye atlandı; sıradaki üçlü gelince cadı ile tahta yer değiştirir. */
-  private pendingSwap: { fromStage: number } | null = null;
   private layer!: Phaser.GameObjects.Container;
   private colLight!: Phaser.GameObjects.Image;
   private cells: Phaser.GameObjects.Image[][] = [];
@@ -122,10 +120,8 @@ export class GameScene extends Phaser.Scene {
     const data = (this.sys.settings.data ?? {}) as GameSceneData;
     const startLevel = Math.max(1, Number(new URLSearchParams(location.search).get('seviye')) || 1);
     const stage = stageForLevel(data.core?.level ?? startLevel);
-    const need = [stage];
-    if (data.arrive) need.push(data.arrive.fromStage);
-    dropStages(this, p, [...need, stage + 1]);
-    for (const s of need) queueStage(this, p, s);
+    dropStages(this, p, [stage, stage + 1]);
+    queueStage(this, p, stage);
     queueCat(this, p);
   }
 
@@ -161,12 +157,11 @@ export class GameScene extends Phaser.Scene {
     this.shownScore = -1;
     this.shownFill = -1;
     this.registry.set('transitioning', false);
-    this.pendingSwap = null;
 
     this.buildBackdrop();
     const stage = stageForLevel(this.core.level);
-    this.witch = new Witch(this, this.profile, data.arrive ? data.arrive.fromStage : stage, this.L);
-    this.cat = new Cat(this, this.profile, data.arrive ? data.arrive.fromStage : stage, this.L, this.witch);
+    this.witch = new Witch(this, this.profile, stage, this.L);
+    this.cat = new Cat(this, this.profile, stage, this.L, this.witch);
     this.buildBoard();
     this.buildAmulet();
     this.buildHud();
@@ -178,7 +173,6 @@ export class GameScene extends Phaser.Scene {
     this.time.delayedCall(1500, () => this.prefetchNextStage());
     if (data.reopen === 'gameOver') this.showGameOver(this.lastRecord);
     else if (data.reopen === 'pause') this.openPause();
-    else if (data.arrive) this.arrive(data.arrive.fromStage);
     else this.cameras.main.fadeIn(450, 0, 0, 0);
   }
 
@@ -433,8 +427,8 @@ export class GameScene extends Phaser.Scene {
   private skipToStage(stage: number) {
     this.dialog = null;
     this.core.debugSetLevel(STAGE_LEVELS[stage]);
-    this.pendingSwap = { fromStage: this.witch.stage };
-    this.swapSides();
+    this.resume();
+    this.showLevel(this.core.level);
   }
 
   private showPet() {
@@ -590,7 +584,6 @@ export class GameScene extends Phaser.Scene {
       case 'spawn':
         this.landSoundPlayed = false;
         this.refreshNext();
-        if (this.pendingSwap) this.swapSides();
         break;
       case 'move':
       case 'rotate':
@@ -627,52 +620,41 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  /** Seviye atlandı: sıradaki üçlü gelince cadı ile tahta yer değiştirir. */
-  private onLevelUp(_level: number) {
+  /** Seviye atlandı: cadı ile tahta yerinde kalır; aşama değiştiyse cadı olduğu yerde dönüşür. */
+  private onLevelUp(level: number) {
     sfx.magic();
-    if (!this.pendingSwap) this.pendingSwap = { fromStage: this.witch.stage };
+    this.showLevel(level);
   }
 
-  /** Cadı ışığa dönüşüp kaybolur; sahne aynalanmış yerleşimle yeniden kurulur. */
-  private swapSides() {
-    const arrive = this.pendingSwap!;
-    this.pendingSwap = null;
-    this.paused = true;
-    this.core.setSoftDrop(false);
-    this.registry.set('transitioning', true);
-    this.cat.stopPet();
-    this.witch.vanish(650);
-    this.time.delayedCall(420, () => {
-      this.cameras.main.fadeOut(380, 255, 214, 150);
-      this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
-        const data: GameSceneData = { core: this.core, record: this.lastRecord, mirrored: !this.L.mirrored, arrive };
-        this.scene.restart(data);
+  private showLevel(level: number) {
+    const stage = stageForLevel(level);
+    const cx = this.L.boardX + BOARD_W / 2;
+    const cy = this.L.boardY + BOARD_H / 2;
+    if (stage === this.witch.stage) {
+      this.floatText(cx, cy, `Seviye ${level}`, 44, '#ffe2a8');
+      return;
+    }
+    // Yeni aşamanın kareleri genelde önceden yüklenmiştir; değilse yüklenince dönüşür.
+    this.whenStageLoaded(stage, () => {
+      this.cat.transform(stage);
+      this.witch.transform(stage);
+      this.floatText(cx, cy - 30, STAGE_NAMES[stage], 40, this.profile.accent, 2200);
+      this.floatText(cx, cy + 14, 'Cadın güç kazandı', 20, '#f1dfb8', 2200);
+      // Dönüşüm bitince eski aşamayı bellekten at, sıradakini getir.
+      this.time.delayedCall(1500, () => {
+        dropStages(this, this.profile, [this.witch.stage, this.witch.stage + 1]);
+        this.prefetchNextStage();
       });
     });
   }
 
-  /** Yeni yerinde belirme; aşama değiştiyse dönüşüm, sonra oyun devam eder. */
-  private arrive(fromStage: number) {
-    this.paused = true;
-    this.cameras.main.fadeIn(520, 255, 214, 150);
-    this.witch.appear(700);
-    const level = this.core.level;
-    const stage = stageForLevel(level);
-    const cx = this.L.boardX + BOARD_W / 2;
-    const cy = this.L.boardY + BOARD_H / 2;
-    this.time.delayedCall(450, () => {
-      if (stage > fromStage) {
-        this.witch.transform(stage);
-        this.cat.transform(stage);
-        this.floatText(cx, cy - 30, STAGE_NAMES[stage], 40, this.profile.accent, 2200);
-        this.floatText(cx, cy + 14, 'Cadın güç kazandı', 20, '#f1dfb8', 2200);
-      } else {
-        this.floatText(cx, cy, `Seviye ${level}`, 44, '#ffe2a8');
-      }
+  private whenStageLoaded(stage: number, done: () => void) {
+    if (stageLoaded(this, this.profile, stage)) return done();
+    queueStage(this, this.profile, stage);
+    this.load.once(Phaser.Loader.Events.COMPLETE, () => {
+      if (this.sys.isActive() && stageLoaded(this, this.profile, stage)) done();
     });
-    this.time.delayedCall(900, () => {
-      if (!this.dialog && this.core.phase !== 'gameOver') this.paused = false;
-    });
+    if (!this.load.isLoading()) this.load.start();
   }
 
   /**

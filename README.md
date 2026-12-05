@@ -44,16 +44,16 @@ yeniden başlatma ve menüye dönüş onay ister.
   Dar ekranda önce dekor alanı daralır; tahta, hücreler, tılsım, göstergeler ve düğmeler
   aynı boyda kalır. Pencere oyun sırasında yeniden boyutlanırsa oyun kaldığı yerden sürer.
 - Yazı tipi: Lora (Türkçe karakter desteği olan serif; `@fontsource/lora` ile pakete dahil).
-- **Her seviyede yer değiştirme:** seviye atlanınca sıradaki üçlü geldiğinde cadı ışığa dönüşüp kaybolur,
-  sahne aynalanır (cadı öbür yana, tılsım ve göstergeler karşı kenara geçer) ve cadı yeni yerinde belirir.
-  Aşama değiştiyse dönüşüm o anda olur.
+- **Seviye atlama:** cadı ve tahta yerinde kalır; tahtanın ortasında yeni seviye yazar. Aşama değiştiyse
+  (seviye 4, 7, 10) cadı olduğu yerde asasını kaldırır, ışık patlar ve yeni aşamaya dönüşür.
+  (Eskiden her seviyede cadı ile tahta yer değiştiriyordu; bu kaldırıldı. Ayna yerleşimin kodu duruyor.)
 
 ### Canlı karakterler
 
 Cadı ve kedi, ortak tuvalde çizilmiş 12 fps kliplerden oynatılır; resimler bükülmez.
 
 - **Cadı** (`src/render/Witch.ts`): ayakta beklerken nefes alır (`idle`). Taş temizlenince asasını
-  kaldırıp indirir (`cast`); aşama dönüşümünde ve yer değiştirmede de aynı klip oynar, zirvede ışık
+  kaldırıp indirir (`cast`); aşama dönüşümünde de aynı klip oynar, zirvede ışık
   patlar ve yeni aşamanın cadısı asasını indirir.
 - **Okşama**: cadı çömelir (`crouch`), kediye uzanır (`reach`), başını ve sırtını 2–3 kez okşar (`pet`),
   aynı yoldan kalkar. Okşamada kedi cadının karelerindedir; ayrı oturan kedi başta ve sonda örtüşerek
