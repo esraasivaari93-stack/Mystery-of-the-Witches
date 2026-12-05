@@ -68,6 +68,8 @@ Cadı ve kedi, ortak tuvalde çizilmiş 12 fps kliplerden oynatılır; resimler 
   ve en çok 4096×4096 boyutlu ızgara sayfalarına dizilir (`public/assets/anim/<profil>/s<aşama>_<k>.webp`,
   `c_<k>.webp`, Phaser `spritesheet` olarak yüklenir; `src/render/animArt.ts`: sayfa düzeni, klip
   sıraları, ayak hizası, kedinin yeri ve ölçeği, etek kenarı, her karede asanın başı).
+- **Test menüsü (geçici):** Duraklat → Test (T): sonraki aşamaya geç (seviye 1, 4, 7, 10; sonuncudan
+  başa döner) ya da kedi okşamasını hemen başlat (O). Animasyonları oynamadan denemek içindir.
 - **24 fps video kareleri (deneme):** Yapay zekâ ile üretilmiş video klipler karelere çevrilip bir aşamanın
   bekleme, iniş, uzanma ve okşama kliplerinin yerine geçebilir; büyü 12 fps kalır. Şimdilik yalnızca
   Ay Cadısı 2. aşamada var. Üretim: `python3 tools/make_anim.py <cadi-kedi-12fps> <runway-cikti>`;

@@ -411,7 +411,35 @@ export class GameScene extends Phaser.Scene {
       { label: 'Devam', primary: true, keys: ['Enter', 'KeyP', 'Escape', 'Space'], onClick: () => this.resume() },
       { label: 'Yeniden Başla', keys: ['KeyR'], onClick: () => this.restart() },
       { label: 'Ana Menü', keys: ['KeyM'], onClick: () => this.toMenu() },
+      { label: 'Test', keys: ['KeyT'], onClick: () => this.openTest() },
     ]);
+  }
+
+  /** Geçici test menüsü: animasyonları beklemeden görmek için aşama atlama ve okşama. */
+  private openTest() {
+    this.dialog = null;
+    const stage = stageForLevel(this.core.level);
+    const next = (stage + 1) % STAGE_LEVELS.length;
+    this.time.delayedCall(260, () =>
+      this.openDialog('Test', `Şu an ${stage + 1}. aşama (seviye ${this.core.level}).`, [
+        { label: `${next + 1}. Aşamaya Geç`, primary: true, keys: ['Enter'], onClick: () => this.skipToStage(next) },
+        { label: 'Okşamayı Göster', keys: ['KeyO'], onClick: () => this.showPet() },
+        { label: 'Geri', keys: ['Escape'], onClick: () => this.resume() },
+      ]),
+    );
+  }
+
+  /** Seviyeyi aşamanın ilk seviyesine ayarlar; cadı yer değiştirip yeni aşamaya dönüşür. */
+  private skipToStage(stage: number) {
+    this.dialog = null;
+    this.core.debugSetLevel(STAGE_LEVELS[stage]);
+    this.pendingSwap = { fromStage: this.witch.stage };
+    this.swapSides();
+  }
+
+  private showPet() {
+    this.resume();
+    this.cat.go('petNow');
   }
 
   private confirmRestart() {

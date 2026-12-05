@@ -294,6 +294,11 @@ export class Game {
     this.events.push({ type: 'levelUp', level: this.level });
   }
 
+  /** Test menüsü için: seviyeyi doğrudan ayarlar (olay üretmez; sahne geçişi ayrıca yapılır). */
+  debugSetLevel(level: number): void {
+    this.level = Math.max(1, level);
+  }
+
   /** Sadece testler için: aktif parçayı değiştirir. */
   debugSetPiece(gems: Triple, col: number, row = 0): void {
     this.piece = { gems, col, row, progress: 0 };
