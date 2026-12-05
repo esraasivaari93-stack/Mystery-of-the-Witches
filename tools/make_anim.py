@@ -30,6 +30,8 @@ C_KEY = {'oturarak-bekleme': 'sit', 'oturustan-kalkis': 'rise', 'yuruyus': 'walk
 DS = 0.66      # cadı karelerinin küçültmesi (oyunda ~1:1 görünür)
 CAT_DS = 0.36  # kedi kareleri (oyunda kedi ~0.3 ölçekle görünür)
 PLAY = json.load(open(f'{SRC}/oynatim.json'))
+# Yeniden çizilecek bozuk kareler: oynatma sırasından çıkarılır (dosyalar yine üretilir)
+SKIP = {('sarisin', 3, 'inis'): [1, 5, 6], ('sarisin', 4, 'inis'): [5, 6]}
 H = PLAY['kaynak_hizalari']
 
 
@@ -202,7 +204,9 @@ for p, wname in WITCH.items():
         uniq, ids, clips, tips = [], {}, {}, []
         for k in W_CLIPS:
             clips[W_KEY[k]] = []
-            for staff, body in raw[k]:
+            for j, (staff, body) in enumerate(raw[k]):
+                if j in SKIP.get((wname, s, k), []):
+                    continue
                 if k in NO_CAT:
                     body = body.copy()
                     body[cmask, 3] = 0

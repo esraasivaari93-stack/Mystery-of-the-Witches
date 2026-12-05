@@ -215,12 +215,13 @@ export class Witch {
 
   /** Kediyi okşar: çömelir, uzanır, `strokes` kez okşar, kalkar. */
   pet(strokes: number, onDone?: () => void) {
+    const last = this.place.art.clips.crouch.length - 1;
     const seq = [
-      ...steps('crouch', range(0, 7)),
+      ...steps('crouch', range(0, last)),
       ...steps('reach', range(1, 3)),
       ...Array.from({ length: strokes }, () => steps('pet', range(1, 7))).flat(),
       ...steps('reach', range(2, 0)),
-      ...steps('crouch', range(6, 0)),
+      ...steps('crouch', range(last - 1, 0)),
     ];
     this.play(seq, onDone);
     this.petLen = seq.reduce((a, s) => a + s.dur, 0);
