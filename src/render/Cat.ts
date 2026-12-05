@@ -2,17 +2,13 @@ import Phaser from 'phaser';
 import { ANIM_ART, CatArt, CatClip } from './animArt';
 import { BOARD_W, FRAME_ORN, FRAME_PAD, GameLayout, SIDE_W } from './layout';
 import { Profile } from './profiles';
-import { WARM_TINT, Witch } from './Witch';
+import { WARM_TINT, Witch, queueSheets, sheetFrame } from './Witch';
 
 /** Kedi karelerinin dokuları (bütün kediler ortak tuvalde, yüz sağa bakar). */
-export const catKey = (p: Profile, n: number) => `cat_${p.id}_${n}`;
+export const catKey = (p: Profile, n: number) => sheetFrame(`cat_${p.id}`, ANIM_ART[p.id].cat.sheet, n);
 
 export function queueCat(scene: Phaser.Scene, p: Profile) {
-  const art = ANIM_ART[p.id].cat;
-  for (let n = 0; n < art.count; n++) {
-    const key = catKey(p, n);
-    if (!scene.textures.exists(key)) scene.load.image(key, `assets/anim/${p.id}/c_${n}.webp`);
-  }
+  queueSheets(scene, `cat_${p.id}`, `assets/anim/${p.id}/c`, ANIM_ART[p.id].cat.sheet);
 }
 
 /** Arka planda yürüyen kedinin zemin çizgisi (cadının ayaklarından biraz geride). */
@@ -78,7 +74,7 @@ export class Cat {
     const refX = (A.sitBox[0] + A.sitBox[2]) / 2;
     this.shadow = scene.add.image(0, 0, 'fx_shadow').setAlpha(0.55).setDepth(2.5);
     this.img = scene.add
-      .image(0, 0, catKey(profile, 0))
+      .image(0, 0, ...catKey(profile, 0))
       .setOrigin((refX - A.crop[0]) / (A.crop[2] - A.crop[0]), (A.ground - A.crop[1]) / (A.crop[3] - A.crop[1]))
       .setTint(WARM_TINT)
       .setDepth(3.2);
@@ -372,7 +368,7 @@ export class Cat {
     const k = this.k();
     const A = this.art;
     this.img
-      .setTexture(catKey(this.profile, A.clips[this.clip][this.idx]))
+      .setTexture(...catKey(this.profile, A.clips[this.clip][this.idx]))
       .setScale(k / A.ds)
       .setFlipX(this.dir < 0)
       .setPosition(this.x, this.y)

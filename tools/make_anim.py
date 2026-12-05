@@ -13,7 +13,7 @@ Cadı karelerinde oturan kedi de çizilidir. Ayakta bekleme ve büyü karelerind
 Aynı kareler tek dosyaya iner.
 
 Kullanım: python3 tools/make_anim.py <kaynak klasör> [24 fps runway-cikti klasörü]
-Çıktı: public/assets/anim/<profil>/s<aşama>_<n>.webp, c_<n>.webp; src/render/animArt.ts
+Çıktı: public/assets/anim/<profil>/s<aşama>_<k>.webp, c_<k>.webp (kare sayfaları); src/render/animArt.ts
 """
 import sys, os, json, glob, hashlib, numpy as np, cv2
 from PIL import Image
@@ -56,10 +56,28 @@ def frames(d):
     return sorted(glob.glob(f'{d}/[0-9][0-9].png'))
 
 
-def save(rgba, box, path, ds):
-    im = Image.fromarray(rgba).crop(box)
-    im = im.resize((max(1, round(im.size[0] * ds)), max(1, round(im.size[1] * ds))), Image.LANCZOS)
-    im.save(path, 'WEBP', quality=86, method=4)
+SHEET_MAX = 4096  # mobil GPU'ların çoğunun desteklediği en büyük doku kenarı
+SP = 2           # kareler arasında saydam boşluk (süzgeç komşu kareye taşmasın)
+
+
+def pack(frs, box, ds, prefix):
+    """Kareleri kırpıp küçültür, en çok 4096×4096 ızgara sayfalarına dizer: <prefix>_<k>.webp.
+    Kare n, sayfa n // per içinde n % per sırasındadır (soldan sağa, yukarıdan aşağı)."""
+    w = max(1, round((box[2] - box[0]) * ds))
+    h = max(1, round((box[3] - box[1]) * ds))
+    cols = (SHEET_MAX + SP) // (w + SP)
+    per = cols * ((SHEET_MAX + SP) // (h + SP))
+    n = (len(frs) + per - 1) // per
+    for k in range(n):
+        part = frs[k * per:(k + 1) * per]
+        rows = (len(part) + cols - 1) // cols
+        sw = min(len(part), cols) * (w + SP) - SP
+        sheet = Image.new('RGBA', (sw, rows * (h + SP) - SP), (0, 0, 0, 0))
+        for i, fr in enumerate(part):
+            im = Image.fromarray(fr).crop(box).resize((w, h), Image.LANCZOS)
+            sheet.paste(im, ((i % cols) * (w + SP), (i // cols) * (h + SP)))
+        sheet.save(f'{prefix}_{k}.webp', 'WEBP', quality=86, method=4)
+    return dict(w=w, h=h, sp=SP, per=per, n=n)
 
 
 def clean(rgba, min_area=60):
@@ -179,12 +197,11 @@ for p, wname in WITCH.items():
             clips[C_KEY[k]].append(ids[h])
     U = union([bbox(f[..., 3]) for f in uniq])
     U = [max(0, U[0] - 4), max(0, U[1] - 4), U[2] + 4, U[3] + 4]
-    for i, fr in enumerate(uniq):
-        save(fr, U, f'{out}/c_{i}.webp', CAT_DS)
+    csheet = pack(uniq, U, CAT_DS, f'{out}/c')
     sb = bbox(sit[..., 3], 128)
     walk_b = [bbox(f[..., 3], 128) for f in cfr['yuruyus']]
     rub_b = [bbox(f[..., 3], 128) for f in cfr['etege-surtunme']]
-    A = {'cat': dict(crop=U, ds=CAT_DS, count=len(uniq), clips=clips,
+    A = {'cat': dict(crop=U, ds=CAT_DS, count=len(uniq), sheet=csheet, clips=clips,
                      ground=sb[3], sitBox=sb,
                      bodyW=int(np.median([b[2] - b[0] for b in walk_b])),
                      nose=max(b[2] for b in rub_b))}
@@ -240,8 +257,7 @@ for p, wname in WITCH.items():
                 clips[W_KEY[k]].append(ids[h])
         U = union([bbox(f[..., 3]) for f in uniq])
         U = [max(0, U[0] - 4), max(0, U[1] - 4), U[2] + 4, U[3] + 4]
-        for i, fr in enumerate(uniq):
-            save(fr, U, f'{out}/s{s}_{i}.webp', DS)
+        sheet = pack(uniq, U, DS, f'{out}/s{s}')
 
         solo = body0.copy()
         solo[cmask, 3] = 0
@@ -249,7 +265,7 @@ for p, wname in WITCH.items():
         cb = bbox(cmask.astype(np.uint8) * 255, 128)
         side = 1 if (cb[0] + cb[2]) / 2 > (wb[0] + wb[2]) / 2 else -1
         A['stages'].append(dict(
-            canvas=[1120, 960], crop=U, ds=DS, count=len(uniq),
+            canvas=[1120, 960], crop=U, ds=DS, count=len(uniq), sheet=sheet,
             feet=feet, catGround=H[f'{wname}{s}']['kedi_zemin_y'],
             witch=wb, cat=cb, catSide=side, skirt=skirt_edge(solo, side, feet),
             catScale=round(cf, 4), catMirror=cmir, catOrigin=[round(corg[0], 1), round(corg[1], 1)],
@@ -265,13 +281,23 @@ export type WitchClip = 'idle' | 'crouch' | 'reach' | 'pet' | 'cast';
 /** Kedi klipleri: oturarak bekleme, oturuştan kalkış, yürüyüş, yön değiştirme, eteğe sürtünme. */
 export type CatClip = 'sit' | 'rise' | 'walk' | 'turn' | 'rub';
 
+/** Karelerin dizildiği ızgara sayfaları: kare boyu, boşluk, sayfa başına kare, sayfa sayısı. */
+export interface Sheet {
+  w: number;
+  h: number;
+  sp: number;
+  per: number;
+  n: number;
+}
+
 export interface StageArt {
   /** Kaynak tuval ve dokuların kırpıldığı kutu [x0, y0, x1, y1]; doku pikseli = (kaynak - kutu) * ds. */
   canvas: [number, number];
   crop: [number, number, number, number];
   ds: number;
-  /** Benzersiz kare sayısı (dokular s<aşama>_<n>). */
+  /** Benzersiz kare sayısı ve dizildikleri sayfalar (s<aşama>_<k>.webp). */
   count: number;
+  sheet: Sheet;
   /** Cadının ayak hizası ve kedinin oturduğu zemin (y). */
   feet: number;
   catGround: number;
@@ -298,6 +324,8 @@ export interface CatArt {
   crop: [number, number, number, number];
   ds: number;
   count: number;
+  /** Kare sayfaları (c_<k>.webp). */
+  sheet: Sheet;
   clips: Record<CatClip, number[]>;
   /** Pençelerin bastığı çizgi ve oturan kedinin kutusu (kaynak pikseli). */
   ground: number;

@@ -1,21 +1,32 @@
 import Phaser from 'phaser';
-import { ANIM_ART, StageArt, WitchClip } from './animArt';
+import { ANIM_ART, Sheet, StageArt, WitchClip } from './animArt';
 import { FRAME_ORN, FRAME_PAD, GameLayout } from './layout';
 import { Profile } from './profiles';
 
 /** Atölyenin sıcak ışığı: figürler bu tonla boyanır. */
 export const WARM_TINT = 0xfff0dc;
 
-/** Bir aşamanın benzersiz karelerinin dokuları. */
-export const animKey = (p: Profile, stage: number, n: number) => `anim_${p.id}_${stage}_${n}`;
+/** Bir aşamanın kare sayfalarının doku anahtarı. */
+const stagePrefix = (id: string, stage: number) => `anim_${id}_${stage}`;
+
+/** Kare n'nin dokusu ve sayfadaki sırası. */
+export const sheetFrame = (prefix: string, sheet: Sheet, n: number): [string, number] => [
+  `${prefix}_${Math.floor(n / sheet.per)}`,
+  n % sheet.per,
+];
+
+/** Kare sayfalarını yükleme kuyruğuna ekler (yüklüyse atlar). */
+export function queueSheets(scene: Phaser.Scene, prefix: string, url: string, sheet: Sheet) {
+  for (let k = 0; k < sheet.n; k++) {
+    const key = `${prefix}_${k}`;
+    if (!scene.textures.exists(key))
+      scene.load.spritesheet(key, `${url}_${k}.webp`, { frameWidth: sheet.w, frameHeight: sheet.h, spacing: sheet.sp });
+  }
+}
 
 /** Bir aşamanın bütün karelerini yükleme kuyruğuna ekler (yüklüyse atlar). */
 export function queueStage(scene: Phaser.Scene, p: Profile, stage: number) {
-  const art = ANIM_ART[p.id].stages[stage];
-  for (let n = 0; n < art.count; n++) {
-    const key = animKey(p, stage, n);
-    if (!scene.textures.exists(key)) scene.load.image(key, `assets/anim/${p.id}/s${stage + 1}_${n}.webp`);
-  }
+  queueSheets(scene, stagePrefix(p.id, stage), `assets/anim/${p.id}/s${stage + 1}`, ANIM_ART[p.id].stages[stage].sheet);
 }
 
 /** Gerekmeyen aşamaların dokularını bellekten atar. */
@@ -23,8 +34,8 @@ export function dropStages(scene: Phaser.Scene, p: Profile, keep: number[]) {
   for (const id of Object.keys(ANIM_ART)) {
     ANIM_ART[id].stages.forEach((art, s) => {
       if (id === p.id && keep.includes(s)) return;
-      for (let n = 0; n < art.count; n++) {
-        const key = `anim_${id}_${s}_${n}`;
+      for (let k = 0; k < art.sheet.n; k++) {
+        const key = `${stagePrefix(id, s)}_${k}`;
         if (scene.textures.exists(key)) scene.textures.remove(key);
       }
     });
@@ -123,7 +134,7 @@ export class Witch {
       scene.add.image(0, 0, 'fx_shadow').setAlpha(0.7).setDepth(2),
       scene.add.image(0, 0, 'fx_shadow').setAlpha(0.75).setDepth(2),
     ];
-    this.body = scene.add.image(0, 0, this.key()).setTint(WARM_TINT).setDepth(3);
+    this.body = scene.add.image(0, 0, ...this.key()).setTint(WARM_TINT).setDepth(3);
     this.layout();
 
     const [tx, ty] = this.tip();
@@ -153,9 +164,10 @@ export class Witch {
     scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => scene.events.off(Phaser.Scenes.Events.UPDATE, tick));
   }
 
-  /** Gösterilen karenin dokusu. */
-  private key() {
-    return animKey(this.profile, this.stage, this.place.art.clips[this.clip][this.idx]);
+  /** Gösterilen karenin dokusu ve sayfadaki sırası. */
+  private key(): [string, number] {
+    const art = this.place.art;
+    return sheetFrame(stagePrefix(this.profile.id, this.stage), art.sheet, art.clips[this.clip][this.idx]);
   }
 
   /** Gövdeyi ve gölgeleri aşamanın yerleşimine oturtur. */
@@ -163,7 +175,7 @@ export class Witch {
     const P = this.place;
     const { crop, ds, feet } = P.art;
     this.body
-      .setTexture(this.key())
+      .setTexture(...this.key())
       .setOrigin(0.5, (feet - crop[1]) / (crop[3] - crop[1]))
       .setPosition(P.cx, P.feetY)
       .setScale(P.s / ds)
@@ -212,7 +224,7 @@ export class Witch {
     this.clip = st.clip;
     this.idx = st.i;
     st.at?.();
-    this.body.setTexture(this.key());
+    this.body.setTexture(...this.key());
   }
 
   /** Kediyi okşar: çömelir, uzanır, `strokes` kez okşar, kalkar. */
@@ -241,7 +253,7 @@ export class Witch {
     this.petT = -1;
     this.clip = 'idle';
     this.idx = 0;
-    this.body.setTexture(this.key());
+    this.body.setTexture(...this.key());
     const done = this.onDone;
     this.onDone = null;
     done?.();
@@ -262,7 +274,7 @@ export class Witch {
         this.idx = 0;
         this.idleHold = 0.3 + Math.random() * 0.8;
         this.stepT = 0;
-        this.body.setTexture(this.key());
+        this.body.setTexture(...this.key());
         const done = this.onDone;
         this.onDone = null;
         done?.();
@@ -277,7 +289,7 @@ export class Witch {
         this.stepT = 0;
         this.idx = (this.idx + 1) % n;
         if (this.idx === 0) this.idleHold = 0.3 + Math.random() * 0.9;
-        this.body.setTexture(this.key());
+        this.body.setTexture(...this.key());
       }
     }
     const [tx, ty] = this.tip();
@@ -316,7 +328,7 @@ export class Witch {
   /** Gösterilen karenin ışıklı silueti (dönüşüm ve yer değiştirme parıltısı). */
   private silhouette() {
     return this.scene.add
-      .image(this.body.x, this.body.y, this.key())
+      .image(this.body.x, this.body.y, ...this.key())
       .setOrigin(this.body.originX, this.body.originY)
       .setScale(this.body.scaleX, this.body.scaleY)
       .setFlipX(this.place.flip < 0)
@@ -382,7 +394,7 @@ export class Witch {
   appear(duration = 700) {
     this.clip = 'cast';
     this.idx = 4;
-    this.body.setTexture(this.key()).setAlpha(0);
+    this.body.setTexture(...this.key()).setAlpha(0);
     const fl = this.silhouette().setAlpha(0.85);
     this.scene.tweens.add({ targets: this.body, alpha: 1, duration, ease: 'Sine.out' });
     this.scene.tweens.add({ targets: fl, alpha: 0, delay: duration * 0.3, duration: duration * 0.9, onComplete: () => fl.destroy() });

@@ -65,7 +65,8 @@ Cadı ve kedi, ortak tuvalde çizilmiş 12 fps kliplerden oynatılır; resimler 
 - Dosyalar `cadi-kedi-12fps` klasöründen `tools/make_anim.py` ile üretilir. Cadı kareleri iki
   katmandır (`asa` alta, `asasiz` üste). Ayakta bekleme ve büyü karelerinden oturan kedi çıkarılır
   (kedi klasöründeki oturan kediyle eşlenip renge göre ayrılır); aynı kareler tek dosyaya iner
-  (`public/assets/anim/<profil>/s<aşama>_<n>.webp`, `c_<n>.webp`; `src/render/animArt.ts`: klip
+  ve en çok 4096×4096 boyutlu ızgara sayfalarına dizilir (`public/assets/anim/<profil>/s<aşama>_<k>.webp`,
+  `c_<k>.webp`, Phaser `spritesheet` olarak yüklenir; `src/render/animArt.ts`: sayfa düzeni, klip
   sıraları, ayak hizası, kedinin yeri ve ölçeği, etek kenarı, her karede asanın başı).
 - **24 fps video kareleri (deneme):** Yapay zekâ ile üretilmiş video klipler karelere çevrilip bir aşamanın
   bekleme, iniş, uzanma ve okşama kliplerinin yerine geçebilir; büyü 12 fps kalır. Şimdilik yalnızca
