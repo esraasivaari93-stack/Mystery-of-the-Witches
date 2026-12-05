@@ -23,6 +23,7 @@ import {
 } from '../render/layout';
 import { Cat, queueCat } from '../render/Cat';
 import { Witch, dropStages, queueStage, stageLoaded } from '../render/Witch';
+import { ANIM_ART } from '../render/animArt';
 import {
   Profile,
   backgroundKey,
@@ -48,6 +49,23 @@ const MAX_BOLTS = 8;
 const STAGE_NAMES = ['Yaşlı Cadı', 'Bilge Cadı', 'Genç Cadı', 'Kudretli Cadı'];
 
 /** Ekran boyutu değişince sahne yeniden kurulurken oyun durumu korunur. */
+const DIK_KEY = 'motw.dikAsa';
+/** Test: dik asalı deneme seti açık mı (tarayıcıda hatırlanır). */
+function dikAsaOn(): boolean {
+  try {
+    return localStorage.getItem(DIK_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+function setDikAsa(on: boolean) {
+  try {
+    localStorage.setItem(DIK_KEY, on ? '1' : '0');
+  } catch {
+    /* depolama kapalı: bu oturumda varsayılan kalır */
+  }
+}
+
 interface GameSceneData {
   core?: Game;
   reopen?: 'pause' | 'gameOver';
@@ -72,6 +90,8 @@ interface GemFx {
 export class GameScene extends Phaser.Scene {
   private core!: Game;
   private profile!: Profile;
+  /** Cadı ve kedi karelerinin profili (bkz. animProfile). */
+  private anim!: Profile;
   private L!: GameLayout;
   /** Atölye dokusunun çizildiği aynasız yerleşim. */
   private base!: GameLayout;
@@ -120,16 +140,17 @@ export class GameScene extends Phaser.Scene {
     const data = (this.sys.settings.data ?? {}) as GameSceneData;
     const startLevel = Math.max(1, Number(new URLSearchParams(location.search).get('seviye')) || 1);
     const stage = stageForLevel(data.core?.level ?? startLevel);
-    dropStages(this, p, [stage, stage + 1]);
-    queueStage(this, p, stage);
-    queueCat(this, p);
+    const a = this.animProfile(p);
+    dropStages(this, a, [stage, stage + 1]);
+    queueStage(this, a, stage);
+    queueCat(this, a);
   }
 
   /** Bir sonraki aşamanın karelerini oyun sürerken yükler. */
   private prefetchNextStage() {
     const next = stageForLevel(this.core.level) + 1;
     if (next >= STAGE_LEVELS.length) return;
-    queueStage(this, this.profile, next);
+    queueStage(this, this.anim, next);
     if (this.load.list.size > 0) this.load.start();
   }
 
@@ -144,6 +165,7 @@ export class GameScene extends Phaser.Scene {
     if (this.scale.width !== this.L.W) this.scale.setGameSize(this.L.W, HEIGHT);
 
     this.profile = getProfile(this.registry.get('profile') ?? loadProfileId());
+    this.anim = this.animProfile(this.profile);
     // Test kolaylığı: adrese ?seviye=7 eklenirse oyun o seviyeden başlar.
     const startLevel = Math.max(1, Number(new URLSearchParams(location.search).get('seviye')) || 1);
     this.core = data.core ?? new Game({ startLevel });
@@ -160,8 +182,8 @@ export class GameScene extends Phaser.Scene {
 
     this.buildBackdrop();
     const stage = stageForLevel(this.core.level);
-    this.witch = new Witch(this, this.profile, stage, this.L);
-    this.cat = new Cat(this, this.profile, stage, this.L, this.witch);
+    this.witch = new Witch(this, this.anim, stage, this.L);
+    this.cat = new Cat(this, this.anim, stage, this.L, this.witch);
     this.buildBoard();
     this.buildAmulet();
     this.buildHud();
@@ -399,6 +421,16 @@ export class GameScene extends Phaser.Scene {
     if (this.core.phase !== 'gameOver') this.paused = false;
   }
 
+  /**
+   * Cadı ve kedinin kare seti. Test menüsünden "Dik asa" açıksa ve bu cadının dik asalı
+   * deneme seti varsa (ör. moon-dik) o kullanılır; renkler, taşlar ve rekorlar asıl profilden gelir.
+   */
+  private animProfile(p: Profile): Profile {
+    const id = `${p.id}-dik`;
+    // Kare seti kimliği profil kimliklerinden biri değildir; Witch ve Cat onu yalnızca ANIM_ART için kullanır.
+    return dikAsaOn() && ANIM_ART[id] ? ({ ...p, id } as unknown as Profile) : p;
+  }
+
   private openPause() {
     if (this.dialog || this.core.phase === 'gameOver') return;
     this.openDialog('Duraklatıldı', 'Cadın seni bekliyor.', [
@@ -418,6 +450,7 @@ export class GameScene extends Phaser.Scene {
       this.openDialog('Test', `Şu an ${stage + 1}. aşama (seviye ${this.core.level}).`, [
         { label: `${next + 1}. Aşamaya Geç`, primary: true, keys: ['Enter'], onClick: () => this.skipToStage(next) },
         { label: 'Okşamayı Göster', keys: ['KeyO'], onClick: () => this.showPet() },
+        { label: `Dik Asa: ${dikAsaOn() ? 'Açık' : 'Kapalı'}`, keys: ['KeyA'], onClick: () => this.toggleDikAsa() },
         { label: 'Geri', keys: ['Escape'], onClick: () => this.resume() },
       ]),
     );
@@ -429,6 +462,14 @@ export class GameScene extends Phaser.Scene {
     this.core.debugSetLevel(STAGE_LEVELS[stage]);
     this.resume();
     this.showLevel(this.core.level);
+  }
+
+  /** Dik asalı deneme setiyle eski seti değiştirir; oyun kaldığı yerden sürer. */
+  private toggleDikAsa() {
+    this.dialog = null;
+    setDikAsa(!dikAsaOn());
+    const data: GameSceneData = { core: this.core, record: this.lastRecord, mirrored: this.L.mirrored };
+    this.scene.restart(data);
   }
 
   private showPet() {
@@ -642,17 +683,17 @@ export class GameScene extends Phaser.Scene {
       this.floatText(cx, cy + 14, 'Cadın güç kazandı', 20, '#f1dfb8', 2200);
       // Dönüşüm bitince eski aşamayı bellekten at, sıradakini getir.
       this.time.delayedCall(1500, () => {
-        dropStages(this, this.profile, [this.witch.stage, this.witch.stage + 1]);
+        dropStages(this, this.anim, [this.witch.stage, this.witch.stage + 1]);
         this.prefetchNextStage();
       });
     });
   }
 
   private whenStageLoaded(stage: number, done: () => void) {
-    if (stageLoaded(this, this.profile, stage)) return done();
-    queueStage(this, this.profile, stage);
+    if (stageLoaded(this, this.anim, stage)) return done();
+    queueStage(this, this.anim, stage);
     this.load.once(Phaser.Loader.Events.COMPLETE, () => {
-      if (this.sys.isActive() && stageLoaded(this, this.profile, stage)) done();
+      if (this.sys.isActive() && stageLoaded(this, this.anim, stage)) done();
     });
     if (!this.load.isLoading()) this.load.start();
   }

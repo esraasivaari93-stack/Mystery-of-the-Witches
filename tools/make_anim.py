@@ -16,14 +16,18 @@ Kullanım: python3 tools/make_anim.py <kaynak klasör> [24 fps runway-cikti klas
 Çıktı: public/assets/anim/<profil>/s<aşama>_<k>.webp, c_<k>.webp (kare sayfaları); src/render/animArt.ts
 """
 import sys, os, json, glob, hashlib, numpy as np, cv2
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dik_asa import DikAsa
 from PIL import Image
 
 SRC = sys.argv[1]
 # İsteğe bağlı: 24 fps video kareleri (runway-cikti). Bir aşamanın klasörü varsa o aşamanın
 # bekleme, iniş, uzanma ve okşama klipleri buradan alınır; büyü 12 fps kalır.
 HD = sys.argv[2] if len(sys.argv) > 2 else None
-WITCH = {'moon': 'esmer', 'forest': 'kizil', 'sun': 'sarisin'}
-CAT = {'moon': 'kara', 'forest': 'tekir', 'sun': 'krem'}
+WITCH = {'moon': 'esmer', 'moon-dik': 'esmer', 'forest': 'kizil', 'sun': 'sarisin'}
+CAT = {'moon': 'kara', 'moon-dik': 'kara', 'forest': 'tekir', 'sun': 'krem'}
+# Dik, tam boy asalı deneme sürümü (tools/dik_asa.py); 24 fps videoları kullanmaz (videolarda eski asa var)
+DIK = {'moon-dik'}
 W_CLIPS = ['ayakta-bekleme', 'inis', 'uzanma', 'oksama', 'buyu']
 W_KEY = {'ayakta-bekleme': 'idle', 'inis': 'crouch', 'uzanma': 'reach', 'oksama': 'pet', 'buyu': 'cast'}
 NO_CAT = {'ayakta-bekleme', 'buyu'}
@@ -167,6 +171,10 @@ def find_cat(body, sit):
     return mask, float(f), mirror, [float(ox), float(oy)], float(v)
 
 
+def H_grip(base):
+    return json.load(open(f'{base}/kavrama.json'))['ayakta-bekleme'][0]
+
+
 def skirt_edge(body, side, ground):
     """Kedinin sürtüneceği etek kenarı: ayak hizasına yakın satırlarda cadının kedi tarafındaki ucu."""
     a = body[ground - 90:ground - 20, :, 3] > 128
@@ -223,7 +231,11 @@ for p, wname in WITCH.items():
         feet = H[f'{wname}{s}']['ayak_hizasi_y']
 
         fps = {}
-        hd = f'{HD}/{wname}-asama-{s}' if HD else None
+        hd = f'{HD}/{wname}-asama-{s}' if HD and p not in DIK else None
+        dik = None
+        if p in DIK:
+            face = 1 if np.where(cmask)[1].mean() > H_grip(base)[0] else -1
+            dik = DikAsa(base, raw['ayakta-bekleme'][0][0], body0, feet, face)
         if hd and os.path.isdir(hd):
             # Hangi klipler geldiyse onlar 24 fps olur; gelmeyenler 12 fps kalır.
             new = {}
@@ -252,6 +264,9 @@ for p, wname in WITCH.items():
                 if k in NO_CAT:
                     body = body.copy()
                     body[cmask, 3] = 0
+                if dik:
+                    staff, body = dik.render(k, j, body)
+                    single = True
                 comp = body if single else np.asarray(Image.alpha_composite(Image.fromarray(staff), Image.fromarray(body)))
                 comp = clean(comp)
                 h = hashlib.sha1(comp.tobytes()).hexdigest()
