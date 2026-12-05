@@ -49,22 +49,25 @@ yeniden başlatma ve menüye dönüş onay ister.
 
 ### Canlı karakterler
 
-Cadı ve kedi, ortak tuvalde çizilmiş hareket karelerinden oynatılır; resimler bükülmez.
+Cadı ve kedi, ortak tuvalde çizilmiş 12 fps kliplerden oynatılır; resimler bükülmez.
 
-- **Cadı** (`src/render/Witch.ts`): ayakta dururken hafifçe nefes alır, büyüde asasının başı parlar.
-  Her aşamanın ayakta duruşu kedisiz ilk karedir (`s<aşama>_stand.webp`).
-- **Okşama**: cadı eğilir, çömelir, eli kediye yaklaşır, başına dokunur, enseden sırtına geçip okşar,
-  sonra aynı yoldan kalkar (`s<aşama>_0..7.webp`). Kareler geçişsiz değişir. Kedi sürününce ve ara sıra
-  kendiliğinden olur.
-- **Kedi** (`src/render/Cat.ts`): cadının yanında oturur (`s<aşama>_cat.webp`, ilk kareden ayrılır).
-  Ara sıra kalkıp oyun tahtasının arkasından öbür yana yürür (`walk1..4.webp`), oyalanır, döner,
-  cadının eteğine yaklaşıp başını sürter (`rub1..4.webp`), birkaç adımla yerine oturur.
+- **Cadı** (`src/render/Witch.ts`): ayakta beklerken nefes alır (`idle`). Taş temizlenince asasını
+  kaldırıp indirir (`cast`); aşama dönüşümünde ve yer değiştirmede de aynı klip oynar, zirvede ışık
+  patlar ve yeni aşamanın cadısı asasını indirir.
+- **Okşama**: cadı çömelir (`crouch`), kediye uzanır (`reach`), başını ve sırtını 2–3 kez okşar (`pet`),
+  aynı yoldan kalkar. Okşamada kedi cadının karelerindedir; ayrı oturan kedi başta ve sonda örtüşerek
+  geçer. Kedi sürtünüp oturunca ve ara sıra kendiliğinden olur.
+- **Kedi** (`src/render/Cat.ts`): cadının yanında oturur, kuyruğunu ve kulaklarını oynatır (`sit`).
+  Ara sıra kalkar (`rise`), gerekirse döner (`turn`), cadının ve tahtanın arkasından öbür yana yürür
+  (`walk`), orada oturup oyalanır, geri gelir, başını cadının eteğine sürter (`rub`) ve yerine oturur.
 - Kareler tahta ile ekran kenarı arasına sığacak biçimde yerleşir; ayna yerleşimde yatay çevrilir.
-- Dosyalar `cadi-kedi-katmanlari` klasöründen `tools/make_anim.py` ile üretilir. Her kare iki
-  katmandır: `asa` (yalnız asa, alta) ve `asasiz` (cadı ve kedi, üste); asa çömelirken dışa yatar
-  ve yüzü örtmez. Yürüme ve sürtünme kareleri `cadi-kedi-hareketleri-v2` klasöründendir
-  (`public/assets/anim/<profil>/`, `src/render/animArt.ts`: kare boyu, ayak hizası, kedinin yeri,
-  etek kenarı, her karede asanın başı). Oyun yalnızca seçili cadının karelerini yükler.
+- Dosyalar `cadi-kedi-12fps` klasöründen `tools/make_anim.py` ile üretilir. Cadı kareleri iki
+  katmandır (`asa` alta, `asasiz` üste). Ayakta bekleme ve büyü karelerinden oturan kedi çıkarılır
+  (kedi klasöründeki oturan kediyle eşlenip renge göre ayrılır); aynı kareler tek dosyaya iner
+  (`public/assets/anim/<profil>/s<aşama>_<n>.webp`, `c_<n>.webp`; `src/render/animArt.ts`: klip
+  sıraları, ayak hizası, kedinin yeri ve ölçeği, etek kenarı, her karede asanın başı).
+- Oyun yalnızca seçili cadının o anki aşamasını yükler; bir sonraki aşama oyun sürerken arka planda
+  gelir, gerekmeyenler bellekten atılır.
 
 ## Cadılar (profiller)
 

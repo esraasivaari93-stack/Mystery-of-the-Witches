@@ -1,27 +1,52 @@
 import Phaser from 'phaser';
-import { ANIM_ART, StageArt } from './animArt';
+import { ANIM_ART, StageArt, WitchClip } from './animArt';
 import { FRAME_ORN, FRAME_PAD, GameLayout } from './layout';
 import { Profile } from './profiles';
 
 /** Atölyenin sıcak ışığı: figürler bu tonla boyanır. */
 export const WARM_TINT = 0xfff0dc;
 
-/** Hareket karelerinin dokuları; `k` 0..7 okşama sırası, 'stand' kedisiz cadı, 'cat' oturan kedi. */
-export const animKey = (p: Profile, stage: number, k: number | 'stand' | 'cat') => `anim_${p.id}_${stage}_${k}`;
-export const ANIM_FRAMES = 8;
+/** Bir aşamanın benzersiz karelerinin dokuları. */
+export const animKey = (p: Profile, stage: number, n: number) => `anim_${p.id}_${stage}_${n}`;
+
+/** Bir aşamanın bütün karelerini yükleme kuyruğuna ekler (yüklüyse atlar). */
+export function queueStage(scene: Phaser.Scene, p: Profile, stage: number) {
+  const art = ANIM_ART[p.id].stages[stage];
+  for (let n = 0; n < art.count; n++) {
+    const key = animKey(p, stage, n);
+    if (!scene.textures.exists(key)) scene.load.image(key, `assets/anim/${p.id}/s${stage + 1}_${n}.webp`);
+  }
+}
+
+/** Gerekmeyen aşamaların dokularını bellekten atar. */
+export function dropStages(scene: Phaser.Scene, p: Profile, keep: number[]) {
+  for (const id of Object.keys(ANIM_ART)) {
+    ANIM_ART[id].stages.forEach((art, s) => {
+      if (id === p.id && keep.includes(s)) return;
+      for (let n = 0; n < art.count; n++) {
+        const key = `anim_${id}_${s}_${n}`;
+        if (scene.textures.exists(key)) scene.textures.remove(key);
+      }
+    });
+  }
+}
+
+/** Kliplerin hızı (kare/saniye). */
+const FPS = { idle: 5, crouch: 12, reach: 8, pet: 8, cast: 12 } as const;
 
 /** Bir aşamanın karelerinin ekrandaki yeri ve ölçeği. */
 export interface Placement {
   art: StageArt;
+  /** Kaynak pikseli başına ekran pikseli. */
   s: number;
-  /** Karenin ortası ve ayak hizasının ekrandaki yeri. */
+  /** Kırpma kutusunun ortası ve ayak hizasının ekrandaki yeri. */
   cx: number;
   feetY: number;
   flip: 1 | -1;
 }
 
-/** Ayakta duran cadının ekrandaki boyu (eski figürlerle aynı). */
-const STAND_H = 840;
+/** Ayakta duran cadının ekrandaki boyu (yerleşimin cadı ölçeğiyle çarpılır). */
+const STAND_H = 860;
 
 /**
  * Kareler, tahta ile ekran kenarı arasına sığacak biçimde yerleşir; cadının boyu
@@ -32,19 +57,35 @@ export function placeStage(profile: Profile, stage: number, L: GameLayout): Plac
   const edge = FRAME_PAD + FRAME_ORN;
   const [a, b] = L.witchX < L.boardX ? [6, L.boardX - edge - 4] : [L.boardR + edge + 4, L.W - 6];
   const standH = art.witch[3] - art.witch[1];
-  const s = Math.min((STAND_H * L.witchScale) / standH, (b - a) / art.size[0]);
+  const s = Math.min((STAND_H * L.witchScale) / standH, (b - a) / (art.crop[2] - art.crop[0]));
   return { art, s, cx: (a + b) / 2, feetY: L.feetY, flip: L.mirrored ? -1 : 1 };
 }
 
-/** Kare pikselini ekran koordinatına çevirir. */
+/** Kaynak pikselini ekran koordinatına çevirir. */
 export function toScreen(P: Placement, x: number, y: number): [number, number] {
-  return [P.cx + (x - P.art.size[0] / 2) * P.s * P.flip, P.feetY + (y - P.art.feet) * P.s];
+  const mid = (P.art.crop[0] + P.art.crop[2]) / 2;
+  return [P.cx + (x - mid) * P.s * P.flip, P.feetY + (y - P.art.feet) * P.s];
 }
 
+/** Oynatılacak bir kare: klip, klipteki sırası ve ekranda kalma süresi. */
+interface Step {
+  clip: WitchClip;
+  i: number;
+  dur: number;
+  /** Bu kare gösterilirken çalışacak iş (ör. dönüşümde aşama değişimi). */
+  at?: () => void;
+}
+
+const steps = (clip: WitchClip, idx: number[], fps = FPS[clip]): Step[] => idx.map((i) => ({ clip, i, dur: 1 / fps }));
+const range = (a: number, b: number) => {
+  const r: number[] = [];
+  for (let i = a; a <= b ? i <= b : i >= b; i += a <= b ? 1 : -1) r.push(i);
+  return r;
+};
+
 /**
- * Cadı. Her aşamada ortak tuvalde çizilmiş karelerden oluşur: ayakta duran
- * (kedisiz) kare ve kediyi okşarken oynatılan sekiz kare. Hareketi kare
- * değişimiyle olur; resim bükülmez.
+ * Cadı. Her aşamada ortak tuvalde çizilmiş 12 fps kliplerden oluşur: ayakta
+ * bekleme, iniş, uzanma, okşama ve büyü. Hareket yalnızca kare değişimiyle olur.
  */
 export class Witch {
   private readonly scene: Phaser.Scene;
@@ -52,13 +93,21 @@ export class Witch {
   private readonly L: GameLayout;
   stage: number;
   place: Placement;
-  private body: Phaser.GameObjects.Image;
+  private readonly body: Phaser.GameObjects.Image;
   private readonly shadows: Phaser.GameObjects.Image[];
   private readonly tipGlow: Phaser.GameObjects.Image;
   private readonly aura: Phaser.GameObjects.Particles.ParticleEmitter;
-  /** Gösterilen okşama karesi; null ayakta duruş. */
-  private frame: number | null = null;
-  private t = Math.random() * 100;
+
+  /** Oynayan dizi; boşsa ayakta bekleme döngüsü sürer. */
+  private queue: Step[] = [];
+  private stepT = 0;
+  private onDone: (() => void) | null = null;
+  private clip: WitchClip = 'idle';
+  private idx = 0;
+  private idleHold = 0;
+  /** Okşama dizisinin uzunluğu ve geçen süre (kedinin örtüşmesi için). */
+  private petLen = 0;
+  private petT = -1;
 
   constructor(scene: Phaser.Scene, profile: Profile, stage: number, L: GameLayout) {
     this.scene = scene;
@@ -72,8 +121,8 @@ export class Witch {
       scene.add.image(0, 0, 'fx_shadow').setAlpha(0.7).setDepth(2),
       scene.add.image(0, 0, 'fx_shadow').setAlpha(0.75).setDepth(2),
     ];
-    this.body = this.makeBody(stage);
-    this.layoutShadows();
+    this.body = scene.add.image(0, 0, this.key()).setTint(WARM_TINT).setDepth(3);
+    this.layout();
 
     const [tx, ty] = this.tip();
     this.tipGlow = scene.add
@@ -102,27 +151,29 @@ export class Witch {
     scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => scene.events.off(Phaser.Scenes.Events.UPDATE, tick));
   }
 
-  private makeBody(stage: number) {
-    const P = placeStage(this.profile, stage, this.L);
-    return this.scene.add
-      .image(P.cx, P.feetY, animKey(this.profile, stage, 'stand'))
-      .setOrigin(0.5, P.art.feet / P.art.size[1])
-      .setScale(P.s)
-      .setFlipX(P.flip < 0)
-      .setTint(WARM_TINT)
-      .setDepth(3);
+  /** Gösterilen karenin dokusu. */
+  private key() {
+    return animKey(this.profile, this.stage, this.place.art.clips[this.clip][this.idx]);
   }
 
-  private layoutShadows() {
+  /** Gövdeyi ve gölgeleri aşamanın yerleşimine oturtur. */
+  private layout() {
     const P = this.place;
+    const { crop, ds, feet } = P.art;
+    this.body
+      .setTexture(this.key())
+      .setOrigin(0.5, (feet - crop[1]) / (crop[3] - crop[1]))
+      .setPosition(P.cx, P.feetY)
+      .setScale(P.s / ds)
+      .setFlipX(P.flip < 0);
     const [x0, , x1] = P.art.witch;
-    const [cx] = toScreen(P, (x0 + x1) / 2, P.art.feet);
+    const [cx] = this.toScreen((x0 + x1) / 2, feet);
     const w = (x1 - x0) * P.s;
     this.shadows[0].setPosition(cx + 14 * P.flip, P.feetY - 2).setDisplaySize(w * 1.1, 40);
     this.shadows[1].setPosition(cx, P.feetY - 2).setDisplaySize(w * 0.75, 18);
   }
 
-  /** Kare pikselini ekran koordinatına çevirir. */
+  /** Kaynak pikselini ekran koordinatına çevirir. */
   toScreen(x: number, y: number): [number, number] {
     return toScreen(this.place, x, y);
   }
@@ -132,30 +183,109 @@ export class Witch {
     return (this.place.art.catSide * this.place.flip) as 1 | -1;
   }
 
-  /** Okşama karelerinden birini (0..7) ya da ayakta duruşu (null) gösterir. */
-  showFrame(k: number | null) {
-    if (k === this.frame) return;
-    this.frame = k;
-    this.body.setTexture(animKey(this.profile, this.stage, k ?? 'stand'));
+  /** Cadı bir dizi oynatıyor mu (ayakta bekleme dışında). */
+  busy() {
+    return this.queue.length > 0;
+  }
+
+  /**
+   * Karelere çizili kedinin ne kadar görünmesi gerektiği (0..1). Okşama
+   * başlarken ayrı oturan kedi bu kediye, biterken yeniden ayrı kediye geçer.
+   */
+  catCover() {
+    if (this.petT < 0) return 0;
+    const fade = 0.22;
+    return Math.min(1, this.petT / fade, (this.petLen - this.petT) / fade);
+  }
+
+  private play(seq: Step[], onDone?: () => void) {
+    this.queue = seq;
+    this.stepT = 0;
+    this.onDone = onDone ?? null;
+    this.petT = -1;
+    this.show(seq[0]);
+  }
+
+  private show(st: Step) {
+    this.clip = st.clip;
+    this.idx = st.i;
+    st.at?.();
+    this.body.setTexture(this.key());
+  }
+
+  /** Kediyi okşar: çömelir, uzanır, `strokes` kez okşar, kalkar. */
+  pet(strokes: number, onDone?: () => void) {
+    const seq = [
+      ...steps('crouch', range(0, 7)),
+      ...steps('reach', range(1, 3)),
+      ...Array.from({ length: strokes }, () => steps('pet', range(1, 7))).flat(),
+      ...steps('reach', range(2, 0)),
+      ...steps('crouch', range(6, 0)),
+    ];
+    this.play(seq, onDone);
+    this.petLen = seq.reduce((a, s) => a + s.dur, 0);
+    this.petT = 0;
+  }
+
+  /** Oynayan diziyi keser, ayakta duruşa döner. */
+  stop() {
+    this.queue = [];
+    this.petT = -1;
+    this.clip = 'idle';
+    this.idx = 0;
+    this.body.setTexture(this.key());
+    const done = this.onDone;
+    this.onDone = null;
+    done?.();
   }
 
   private update(dt: number) {
-    this.t += dt;
-    // Ayakta dururken çok hafif nefes
-    const breath = this.frame === null ? 1 + 0.0035 * Math.sin(this.t * 1.75) : 1;
-    this.body.setScale(this.place.s, this.place.s * breath);
+    if (this.petT >= 0) this.petT += dt;
+    if (this.queue.length) {
+      this.stepT += dt;
+      while (this.queue.length && this.stepT >= this.queue[0].dur) {
+        this.stepT -= this.queue[0].dur;
+        this.queue.shift();
+        if (this.queue.length) this.show(this.queue[0]);
+      }
+      if (!this.queue.length) {
+        this.petT = -1;
+        this.clip = 'idle';
+        this.idx = 0;
+        this.idleHold = 0.3 + Math.random() * 0.8;
+        this.stepT = 0;
+        this.body.setTexture(this.key());
+        const done = this.onDone;
+        this.onDone = null;
+        done?.();
+      }
+    } else {
+      // Ayakta bekleme: nefes döngüsü, aralarda kısa duraklar
+      this.stepT += dt;
+      const n = this.place.art.clips.idle.length - 1; // son kare ilk kareyle aynı
+      if (this.idx === 0 && this.stepT < this.idleHold) {
+        // duraklama
+      } else if (this.stepT >= 1 / FPS.idle) {
+        this.stepT = 0;
+        this.idx = (this.idx + 1) % n;
+        if (this.idx === 0) this.idleHold = 0.3 + Math.random() * 0.9;
+        this.body.setTexture(this.key());
+      }
+    }
     const [tx, ty] = this.tip();
     this.tipGlow?.setPosition(tx, ty);
   }
 
   /** Asanın başının ekran koordinatı (gösterilen kareye göre). */
   tip(): [number, number] {
-    const [x, y] = this.place.art.tips[this.frame ?? 0];
+    const n = this.place.art.clips[this.clip][this.idx];
+    const [x, y] = this.place.art.tips[n];
     return this.toScreen(x, y);
   }
 
-  /** Büyü: asanın başı parlar, ışık tozu saçılır. */
+  /** Büyü: cadı asasını kaldırıp indirir, asanın başı parlar, ışık tozu saçılır. */
   cast(strength = 1) {
+    if (!this.busy()) this.play(steps('cast', range(1, 7)));
     const [x, y] = this.tip();
     const flare = this.scene.add
       .image(x, y, 'fx_glow')
@@ -175,12 +305,12 @@ export class Witch {
     this.aura.explode(Math.round(10 + strength * 8), x, y);
   }
 
-  /** Ayakta duran figürün ışıklı silueti (dönüşüm ve yer değiştirme parıltısı). */
+  /** Gösterilen karenin ışıklı silueti (dönüşüm ve yer değiştirme parıltısı). */
   private silhouette() {
     return this.scene.add
-      .image(this.body.x, this.body.y, animKey(this.profile, this.stage, 'stand'))
+      .image(this.body.x, this.body.y, this.key())
       .setOrigin(this.body.originX, this.body.originY)
-      .setScale(this.place.s)
+      .setScale(this.body.scaleX, this.body.scaleY)
       .setFlipX(this.place.flip < 0)
       .setTintFill(this.profile.magic)
       .setBlendMode(Phaser.BlendModes.ADD)
@@ -198,39 +328,59 @@ export class Witch {
     }
   }
 
-  /** Bir sonraki aşamaya dönüşüm: figür biçiminde ışık patlaması ve yavaş geçiş. */
-  transform(stage: number) {
-    if (stage === this.stage) return;
-    this.showFrame(null);
-    const flash = this.silhouette();
-    const old = this.body;
-    this.stage = stage;
-    this.place = placeStage(this.profile, stage, this.L);
-    this.body = this.makeBody(stage).setAlpha(0);
-    this.layoutShadows();
-
-    this.scene.tweens.add({ targets: flash, alpha: 0.7, duration: 500, yoyo: true, hold: 250, onComplete: () => flash.destroy() });
-    this.scene.tweens.add({ targets: this.body, alpha: 1, delay: 400, duration: 1200, ease: 'Sine.inOut' });
-    this.scene.tweens.add({ targets: old, alpha: 0, delay: 700, duration: 1000, onComplete: () => old.destroy() });
-    this.sparkle(6);
+  /** Işık patlaması: siluet parlar ve söner. */
+  private flash(peak = 0.75) {
+    const fl = this.silhouette();
+    this.scene.tweens.add({ targets: fl, alpha: peak, duration: 160, yoyo: true, hold: 140, onComplete: () => fl.destroy() });
+    const [x, y] = this.tip();
+    this.aura.explode(26, x, y);
   }
 
-  /** Işığa dönüşüp kaybolur (yer değiştirmeden önce). */
+  /**
+   * Bir sonraki aşamaya dönüşüm: cadı asasını kaldırır, zirvede ışık patlar ve
+   * yeni aşamanın cadısı asasını indirir.
+   */
+  transform(stage: number) {
+    if (stage === this.stage) return;
+    this.stop();
+    const swap = () => {
+      this.flash(0.9);
+      this.stage = stage;
+      this.place = placeStage(this.profile, stage, this.L);
+      this.layout();
+      this.sparkle(6);
+    };
+    this.play([
+      ...steps('cast', range(1, 3)),
+      { ...steps('cast', [4])[0], dur: 0.35, at: swap },
+      ...steps('cast', range(5, 7)),
+    ]);
+  }
+
+  /** Asasını kaldırıp ışığa dönüşerek kaybolur (yer değiştirmeden önce). */
   vanish(duration = 600) {
-    this.showFrame(null);
-    const flash = this.silhouette();
-    this.scene.tweens.add({ targets: flash, alpha: 0.85, duration: duration * 0.6, ease: 'Sine.in' });
-    this.scene.tweens.add({ targets: [this.body, this.tipGlow], alpha: 0, delay: duration * 0.3, duration: duration * 0.7 });
-    this.scene.tweens.add({ targets: flash, alpha: 0, scaleY: flash.scaleY * 1.08, delay: duration * 0.6, duration: duration * 0.4 });
+    this.stop();
+    this.play(steps('cast', range(1, 4)));
+    this.scene.time.delayedCall(300, () => {
+      const fl = this.silhouette();
+      this.scene.tweens.add({ targets: fl, alpha: 0.85, duration: duration * 0.4, ease: 'Sine.in' });
+      this.scene.tweens.add({ targets: [this.body, this.tipGlow], alpha: 0, delay: duration * 0.2, duration: duration * 0.5 });
+      this.scene.tweens.add({ targets: fl, alpha: 0, scaleY: fl.scaleY * 1.08, delay: duration * 0.4, duration: duration * 0.4 });
+    });
     this.sparkle(5);
   }
 
-  /** Işıktan belirerek yerine gelir (yer değiştirmeden sonra). */
+  /** Işıktan belirip asasını indirerek yerine gelir (yer değiştirmeden sonra). */
   appear(duration = 700) {
-    this.body.setAlpha(0);
-    const flash = this.silhouette().setAlpha(0.85);
+    this.clip = 'cast';
+    this.idx = 4;
+    this.body.setTexture(this.key()).setAlpha(0);
+    const fl = this.silhouette().setAlpha(0.85);
     this.scene.tweens.add({ targets: this.body, alpha: 1, duration, ease: 'Sine.out' });
-    this.scene.tweens.add({ targets: flash, alpha: 0, delay: duration * 0.3, duration: duration * 0.9, onComplete: () => flash.destroy() });
+    this.scene.tweens.add({ targets: fl, alpha: 0, delay: duration * 0.3, duration: duration * 0.9, onComplete: () => fl.destroy() });
+    this.scene.time.delayedCall(duration * 0.5, () => {
+      if (!this.busy() && this.clip === 'cast') this.play(steps('cast', range(5, 7)));
+    });
     this.sparkle(5);
   }
 }

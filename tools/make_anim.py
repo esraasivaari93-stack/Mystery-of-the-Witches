@@ -1,26 +1,36 @@
-"""Cadı ve kedi hareket karelerini oyun dosyalarına çevirir.
+"""Cadı ve kedi hareket kliplerini (12 fps) oyun dosyalarına çevirir.
 
-Kaynak, ortak tuvalde çizilmiş saydam PNG'lerden oluşan klasördür (cadi-kedi-hareketleri-v2):
-  asama-<1..4>/<esmer|kizil|sarisin>/{asa,asasiz}/00-ayakta.png … 07-sirti-oksama.png   (1120x960;
-      asa katmanı alta, asasız cadı ve kedi üste; eski tek katmanlı düzen de okunur)
-  yuruyus/<kara|tekir|krem>/01..04.png, etege-surtunme/<…>/01..04.png        (896x800)
-  hizalama.json (ayak ve kedi zemin hizası)
+Kaynak klasör (cadi-kedi-12fps):
+  cadilar/asama-<1..4>/<esmer|kizil|sarisin>/<klip>/{asa,asasiz}/00.png …   (1120x960)
+      klipler: ayakta-bekleme, inis, uzanma, oksama, buyu
+      asa katmanı alta, asasız (cadı ve kedi) üste
+  kediler/<kara|tekir|krem>/<klip>/00.png …                                  (896x800)
+      klipler: oturarak-bekleme, oturustan-kalkis, yuruyus, yon-degistirme, etege-surtunme
+  oynatim.json (ayak hizaları)
+
+Cadı karelerinde oturan kedi de çizilidir. Ayakta bekleme ve büyü karelerinden kedi
+çıkarılır (o sırada kedi ayrı bir figür olarak oynar); iniş, uzanma ve okşamada kalır.
+Aynı kareler tek dosyaya iner.
 
 Kullanım: python3 tools/make_anim.py <kaynak klasör>
-Çıktı: public/assets/anim/<profil>/s<aşama>_<kare>.webp, s<aşama>_stand.webp (kedisiz cadı),
-       s<aşama>_cat.webp (oturan kedi), walk1..4.webp, rub1..4.webp; src/render/animArt.ts
+Çıktı: public/assets/anim/<profil>/s<aşama>_<n>.webp, c_<n>.webp; src/render/animArt.ts
 """
-import sys, os, json, numpy as np, cv2
+import sys, os, json, glob, hashlib, numpy as np, cv2
 from PIL import Image
 
 SRC = sys.argv[1]
 WITCH = {'moon': 'esmer', 'forest': 'kizil', 'sun': 'sarisin'}
 CAT = {'moon': 'kara', 'forest': 'tekir', 'sun': 'krem'}
-FRAMES = ['00-ayakta', '01-hafif-egilme', '02-yari-comelme', '03-tam-comelme',
-          '04-ele-yaklasma', '05-basa-temas', '06-enseye-gecis', '07-sirti-oksama']
-DS = 0.66   # oyunda cadı ~0.65 ölçekle görünür; kaplamalar gereğinden büyük olmasın
-CAT_DS = 0.4
-H = json.load(open(f'{SRC}/hizalama.json'))['karakterler']
+W_CLIPS = ['ayakta-bekleme', 'inis', 'uzanma', 'oksama', 'buyu']
+W_KEY = {'ayakta-bekleme': 'idle', 'inis': 'crouch', 'uzanma': 'reach', 'oksama': 'pet', 'buyu': 'cast'}
+NO_CAT = {'ayakta-bekleme', 'buyu'}
+C_CLIPS = ['oturarak-bekleme', 'oturustan-kalkis', 'yuruyus', 'yon-degistirme', 'etege-surtunme']
+C_KEY = {'oturarak-bekleme': 'sit', 'oturustan-kalkis': 'rise', 'yuruyus': 'walk', 'yon-degistirme': 'turn',
+         'etege-surtunme': 'rub'}
+DS = 0.66      # cadı karelerinin küçültmesi (oyunda ~1:1 görünür)
+CAT_DS = 0.36  # kedi kareleri (oyunda kedi ~0.3 ölçekle görünür)
+PLAY = json.load(open(f'{SRC}/oynatim.json'))
+H = PLAY['kaynak_hizalari']
 
 
 def load(path):
@@ -36,52 +46,106 @@ def union(bs):
     return [min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)]
 
 
+def frames(d):
+    return sorted(glob.glob(f'{d}/[0-9][0-9].png'))
+
+
 def save(rgba, box, path, ds):
     im = Image.fromarray(rgba).crop(box)
     im = im.resize((max(1, round(im.size[0] * ds)), max(1, round(im.size[1] * ds))), Image.LANCZOS)
-    im.save(path, 'WEBP', quality=88, method=6)
+    im.save(path, 'WEBP', quality=86, method=4)
 
 
-def split_cat(rgba):
-    """İlk karede cadı ile kedi ayrı durur: her saydam olmayan piksel en yakın büyük parçaya verilir."""
+def clean(rgba, min_area=60):
+    """Gövdeden kopuk küçük kırıntıları siler."""
     a = rgba[..., 3]
-    n, lab, st, _ = cv2.connectedComponentsWithStats((a > 128).astype(np.uint8))
-    big = sorted(range(1, n), key=lambda i: -st[i, 4])[:2]
-    witch, cat = big[0], big[1]
-    dw = cv2.distanceTransform((lab != witch).astype(np.uint8), cv2.DIST_L2, 5)
-    dc = cv2.distanceTransform((lab != cat).astype(np.uint8), cv2.DIST_L2, 5)
-    is_cat = (dc < dw) & (a > 0)
-    w = rgba.copy(); w[is_cat, 3] = 0
-    c = rgba.copy(); c[~is_cat, 3] = 0
-    return w, c
+    n, lab, st, _ = cv2.connectedComponentsWithStats((a > 0).astype(np.uint8))
+    small = [i for i in range(1, n) if st[i, 4] < min_area]
+    if not small:
+        return rgba
+    out = rgba.copy()
+    out[np.isin(lab, small), 3] = 0
+    return out
 
 
-def load_frame(d, f):
-    """Kare ve (varsa) yalnız asa katmanı; asa cadının arkasında kalır."""
-    if os.path.isdir(f'{d}/asa'):
-        staff, body = load(f'{d}/asa/{f}.png'), load(f'{d}/asasiz/{f}.png')
-        comp = Image.alpha_composite(Image.fromarray(staff), Image.fromarray(body))
-        return np.asarray(comp), staff, body
-    a = load(f'{d}/{f}.png')
-    return a, None, a
-
-
-def staff_tip(rgba, wb):
-    """Asanın başı: verilen kutunun en parlak, doygun bölgesinin ortası (kristal ya da küre)."""
-    x0, y0, x1, y1 = wb
-    sub = rgba[y0:y1, x0:x1].astype(np.float32)
+def staff_tip(staff):
+    """Asanın başı: asa katmanının en parlak, doygun bölgesinin ortası (kristal ya da küre)."""
+    x0, y0, x1, y1 = bbox(staff[..., 3], 128)
+    sub = staff[y0:y1, x0:x1].astype(np.float32)
     rgb, a = sub[..., :3], sub[..., 3]
     lum = rgb.max(axis=2)
-    sat = lum - rgb.min(axis=2)
-    score = (lum + 0.6 * sat) * (a > 200)
+    score = (lum + 0.6 * (lum - rgb.min(axis=2))) * (a > 200)
     th = np.percentile(score[a > 200], 99.6)
     ys, xs = np.where(score >= th)
     return [int(np.median(xs)) + x0, int(np.median(ys)) + y0]
 
 
-def skirt_edge(w_rgba, side, ground):
-    """Kedinin sürüneceği etek kenarı: ayak hizasına yakın satırlarda cadının kedi tarafındaki ucu."""
-    a = w_rgba[ground - 90:ground - 20, :, 3] > 128
+def find_cat(body, sit):
+    """Cadı karesine çizili oturan kediyi, kedi klasöründeki oturan kediyle eşleyerek bulur.
+    Döner: (kedi maskesi, ölçek, ayna, kedi tuvalinin (0,0) noktasının cadı tuvalindeki yeri)."""
+    A = (body[..., 3] > 128).astype(np.float32)
+    kb = bbox(sit[..., 3], 128)
+    K = (sit[kb[1]:kb[3], kb[0]:kb[2], 3] > 128).astype(np.uint8)
+    y_from = 420
+    I = A[y_from:]
+    best = None
+    for mirror in (False, True):
+        Km = K[:, ::-1] if mirror else K
+        for f in np.arange(0.36, 0.56, 0.004):
+            T = cv2.resize(Km, (round(Km.shape[1] * f), round(Km.shape[0] * f)), interpolation=cv2.INTER_AREA).astype(np.float32)
+            if T.shape[0] >= I.shape[0]:
+                continue
+            r = cv2.matchTemplate(I, T, cv2.TM_SQDIFF)
+            v, _, loc, _ = cv2.minMaxLoc(r)
+            v /= T.sum()
+            if best is None or v < best[0]:
+                best = (v, mirror, f, loc[0], loc[1] + y_from, T)
+    v, mirror, f, x, y, T = best
+    tm = np.zeros(A.shape, bool)
+    tm[y:y + T.shape[0], x:x + T.shape[1]] = T > 0.5
+    # Kedi sınırı renge göre bulunur (GrabCut): şablonun içi kesin kedi, çevresindeki şerit
+    # olası kedi/olası cadı, saydam yerler kesin arka plan. Kediye değen etek böylece cadıda kalır.
+    alpha = body[..., 3] > 0
+    din = cv2.distanceTransform(tm.astype(np.uint8), cv2.DIST_L2, 5)
+    dout = cv2.distanceTransform((~tm).astype(np.uint8), cv2.DIST_L2, 5)
+    gc = np.full(A.shape, cv2.GC_BGD, np.uint8)
+    gc[alpha] = cv2.GC_PR_BGD
+    gc[alpha & tm] = cv2.GC_PR_FGD
+    gc[alpha & (din > 7)] = cv2.GC_FGD
+    gc[alpha & (dout > 16)] = cv2.GC_BGD
+    ys, xs = np.where(dout <= 40)
+    x0g, y0g, x1g, y1g = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+    sub = gc[y0g:y1g, x0g:x1g].copy()
+    rgb = np.ascontiguousarray(body[y0g:y1g, x0g:x1g, 2::-1])
+    bg, fg = np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64)
+    cv2.grabCut(rgb, sub, None, bg, fg, 6, cv2.GC_INIT_WITH_MASK)
+    mask = np.zeros(A.shape, bool)
+    mask[y0g:y1g, x0g:x1g] = (sub == cv2.GC_FGD) | (sub == cv2.GC_PR_FGD)
+    mask &= alpha
+    # En büyük parça kedidir; ince kenar saçakları için 1 piksel genişlet
+    n, lab, st, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
+    if n > 1:
+        mask = lab == (1 + int(np.argmax(st[1:, 4])))
+    mask = cv2.dilate(mask.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & alpha
+    # Kedi bölgesinde kopuk kalan küçük parçalar da kediye aittir
+    rest = body[..., 3] > 0
+    rest &= ~mask
+    n, lab, st, _ = cv2.connectedComponentsWithStats(rest.astype(np.uint8))
+    cx0, cy0, cx1, cy1 = x - 12, y - 12, x + T.shape[1] + 12, y + T.shape[0] + 12
+    for i in range(1, n):
+        bx, by, bw, bh, area = st[i]
+        if area < 2500 and bx >= cx0 and by >= cy0 and bx + bw <= cx1 and by + bh <= cy1:
+            mask |= lab == i
+    # Kedi tuvalinin (0,0) noktası: şablon kutusunun köşesinden geri hesap
+    kw = sit.shape[1]
+    ox = x + (kb[2] * f if mirror else -kb[0] * f)
+    oy = y - kb[1] * f
+    return mask, float(f), mirror, [float(ox), float(oy)], float(v)
+
+
+def skirt_edge(body, side, ground):
+    """Kedinin sürtüneceği etek kenarı: ayak hizasına yakın satırlarda cadının kedi tarafındaki ucu."""
+    a = body[ground - 90:ground - 20, :, 3] > 128
     xs = np.where(a.any(axis=0))[0]
     return int(xs.max() if side > 0 else xs.min())
 
@@ -90,90 +154,137 @@ art = {}
 for p, wname in WITCH.items():
     out = f'public/assets/anim/{p}'
     os.makedirs(out, exist_ok=True)
-    A = {'stages': []}
-    for s in range(1, 5):
-        L = [load_frame(f'{SRC}/asama-{s}/{wname}', f) for f in FRAMES]
-        fr = [l[0] for l in L]
-        U = union([bbox(f[..., 3]) for f in fr])
-        U = [max(0, U[0] - 4), max(0, U[1] - 4), U[2] + 4, U[3] + 4]
-        for k, f in enumerate(fr): save(f, U, f'{out}/s{s}_{k}.webp', DS)
-        staff0, body0 = L[0][1], L[0][2]
-        w, c = split_cat(body0)
-        if staff0 is not None:  # kedi asasız katmandan ayrılır, asa cadıya eklenir
-            w = np.asarray(Image.alpha_composite(Image.fromarray(staff0), Image.fromarray(w)))
-        save(w, U, f'{out}/s{s}_stand.webp', DS)
-        cb = bbox(c[..., 3])
-        save(c, cb, f'{out}/s{s}_cat.webp', DS)
-        wb = bbox(w[..., 3], 128)
-        key = f'{wname}{s}'
-        feet = H[key]['ayak_hizasi_y']
-        side = 1 if (cb[0] + cb[2]) / 2 > (wb[0] + wb[2]) / 2 else -1
-        edge = skirt_edge(w, side, feet)
-        def tip(f, staff):
-            if staff is not None:
-                return staff_tip(staff, bbox(staff[..., 3], 128))
-            b = union([wb, bbox(f[..., 3], 128)])
-            return staff_tip(f, [b[0], b[1], b[2], b[1] + (b[3] - b[1]) // 2])
-        tips = [tip(f, l[1]) for f, l in zip(fr, L)]
-        S = lambda x, o: round((x - o) * DS)
-        A['stages'].append(dict(
-            size=[round((U[2] - U[0]) * DS), round((U[3] - U[1]) * DS)],
-            feet=S(feet, U[1]),
-            catGround=S(H[key]['kedi_zemin_y'], U[1]),
-            witch=[S(wb[0], U[0]), S(wb[1], U[1]), S(wb[2], U[0]), S(wb[3], U[1])],
-            cat=[S(cb[0], U[0]), S(cb[1], U[1]), S(cb[2], U[0]), S(cb[3], U[1])],
-            catSide=side,
-            skirt=S(edge, U[0]),
-            tips=[[S(x, U[0]), S(y, U[1])] for x, y in tips],
-        ))
-    # Yürüme ve sürünme ortak tuvalde: ortak kutu, zemin çizgisi korunur (yüz sağa bakar)
+    for f in glob.glob(f'{out}/*.webp'):
+        os.remove(f)
     cname = CAT[p]
-    walk = [load(f'{SRC}/yuruyus/{cname}/0{i}.png') for i in range(1, 5)]
-    rub = [load(f'{SRC}/etege-surtunme/{cname}/0{i}.png') for i in range(1, 5)]
-    U = union([bbox(f[..., 3]) for f in walk + rub])
-    for i, f in enumerate(walk): save(f, U, f'{out}/walk{i + 1}.webp', CAT_DS)
-    for i, f in enumerate(rub): save(f, U, f'{out}/rub{i + 1}.webp', CAT_DS)
-    ground = max(bbox(f[..., 3], 128)[3] for f in walk)
-    nose = max(bbox(f[..., 3], 128)[2] for f in rub[2:])
-    A['cat'] = dict(size=[round((U[2] - U[0]) * CAT_DS), round((U[3] - U[1]) * CAT_DS)],
-                    ground=round((ground - U[1]) * CAT_DS),
-                    height=round((ground - min(bbox(f[..., 3], 128)[1] for f in walk)) * CAT_DS),
-                    nose=round((nose - U[0]) * CAT_DS))
+
+    # ---------------------------------------------------------------- kedi
+    cdir = f'{SRC}/kediler/{cname}'
+    cfr = {k: [load(f) for f in frames(f'{cdir}/{k}')] for k in C_CLIPS}
+    sit = cfr['oturarak-bekleme'][0]
+    uniq, ids, clips = [], {}, {}
+    for k in C_CLIPS:
+        clips[C_KEY[k]] = []
+        for fr in cfr[k]:
+            h = hashlib.sha1(fr.tobytes()).hexdigest()
+            if h not in ids:
+                ids[h] = len(uniq)
+                uniq.append(fr)
+            clips[C_KEY[k]].append(ids[h])
+    U = union([bbox(f[..., 3]) for f in uniq])
+    U = [max(0, U[0] - 4), max(0, U[1] - 4), U[2] + 4, U[3] + 4]
+    for i, fr in enumerate(uniq):
+        save(fr, U, f'{out}/c_{i}.webp', CAT_DS)
+    sb = bbox(sit[..., 3], 128)
+    walk_b = [bbox(f[..., 3], 128) for f in cfr['yuruyus']]
+    rub_b = [bbox(f[..., 3], 128) for f in cfr['etege-surtunme']]
+    A = {'cat': dict(crop=U, ds=CAT_DS, count=len(uniq), clips=clips,
+                     ground=sb[3], sitBox=sb,
+                     bodyW=int(np.median([b[2] - b[0] for b in walk_b])),
+                     nose=max(b[2] for b in rub_b))}
+
+    # ---------------------------------------------------------------- cadı
+    A['stages'] = []
+    for s in range(1, 5):
+        base = f'{SRC}/cadilar/asama-{s}/{wname}'
+        raw = {}
+        for k in W_CLIPS:
+            raw[k] = []
+            for f in frames(f'{base}/{k}/asasiz'):
+                staff = load(f.replace('/asasiz/', '/asa/'))
+                body = load(f)
+                raw[k].append((staff, body))
+        body0 = raw['ayakta-bekleme'][0][1]
+        cmask, cf, cmir, corg, score = find_cat(body0, sit)
+        print(f'{wname}{s} kedi: ölçek {cf:.3f} ayna {cmir} hata {score:.3f} piksel {int(cmask.sum())}')
+        feet = H[f'{wname}{s}']['ayak_hizasi_y']
+
+        uniq, ids, clips, tips = [], {}, {}, []
+        for k in W_CLIPS:
+            clips[W_KEY[k]] = []
+            for staff, body in raw[k]:
+                if k in NO_CAT:
+                    body = body.copy()
+                    body[cmask, 3] = 0
+                comp = np.asarray(Image.alpha_composite(Image.fromarray(staff), Image.fromarray(body)))
+                comp = clean(comp)
+                h = hashlib.sha1(comp.tobytes()).hexdigest()
+                if h not in ids:
+                    ids[h] = len(uniq)
+                    uniq.append(comp)
+                    tips.append(staff_tip(staff))
+                clips[W_KEY[k]].append(ids[h])
+        U = union([bbox(f[..., 3]) for f in uniq])
+        U = [max(0, U[0] - 4), max(0, U[1] - 4), U[2] + 4, U[3] + 4]
+        for i, fr in enumerate(uniq):
+            save(fr, U, f'{out}/s{s}_{i}.webp', DS)
+
+        solo = body0.copy()
+        solo[cmask, 3] = 0
+        wb = bbox(solo[..., 3], 128)
+        cb = bbox(cmask.astype(np.uint8) * 255, 128)
+        side = 1 if (cb[0] + cb[2]) / 2 > (wb[0] + wb[2]) / 2 else -1
+        A['stages'].append(dict(
+            canvas=[1120, 960], crop=U, ds=DS, count=len(uniq),
+            feet=feet, catGround=H[f'{wname}{s}']['kedi_zemin_y'],
+            witch=wb, cat=cb, catSide=side, skirt=skirt_edge(solo, side, feet),
+            catScale=round(cf, 4), catMirror=cmir, catOrigin=[round(corg[0], 1), round(corg[1], 1)],
+            clips=clips, tips=tips,
+        ))
     art[p] = A
-    print(p, json.dumps(A)[:300])
+    print(p, 'kedi kare', A['cat']['count'], 'cadı kare', [st['count'] for st in A['stages']])
 
 with open('src/render/animArt.ts', 'w') as f:
-    f.write('// tools/make_anim.py tarafından üretildi. Koordinatlar küçültülmüş kare piksellerindedir.\n\n')
-    f.write('''export interface StageArt {
-  /** Ortak kare boyutu (bütün kareler aynı tuvalden kırpılır). */
-  size: [number, number];
+    f.write('// tools/make_anim.py tarafından üretildi. Koordinatlar kaynak tuval piksellerindedir.\n\n')
+    f.write('''/** Cadı klipleri: ayakta bekleme, iniş, uzanma, okşama, büyü. */
+export type WitchClip = 'idle' | 'crouch' | 'reach' | 'pet' | 'cast';
+/** Kedi klipleri: oturarak bekleme, oturuştan kalkış, yürüyüş, yön değiştirme, eteğe sürtünme. */
+export type CatClip = 'sit' | 'rise' | 'walk' | 'turn' | 'rub';
+
+export interface StageArt {
+  /** Kaynak tuval ve dokuların kırpıldığı kutu [x0, y0, x1, y1]; doku pikseli = (kaynak - kutu) * ds. */
+  canvas: [number, number];
+  crop: [number, number, number, number];
+  ds: number;
+  /** Benzersiz kare sayısı (dokular s<aşama>_<n>). */
+  count: number;
   /** Cadının ayak hizası ve kedinin oturduğu zemin (y). */
   feet: number;
   catGround: number;
-  /** İlk karede cadının ve oturan kedinin kutusu [x0, y0, x1, y1]. */
+  /** Kedisiz cadının ve oturan kedinin kutusu. */
   witch: [number, number, number, number];
   cat: [number, number, number, number];
   /** Kedi cadının hangi yanında (1 sağ, -1 sol). */
   catSide: 1 | -1;
-  /** Kedinin sürüneceği etek kenarı (x). */
+  /** Kedinin sürtüneceği etek kenarı (x). */
   skirt: number;
-  /** Her karede asanın başı. */
+  /** Kedi kareleri bu aşamada şu ölçek, ayna ve kayma ile oturan kediyle örtüşür. */
+  catScale: number;
+  catMirror: boolean;
+  catOrigin: [number, number];
+  /** Her klibin kare sırası (benzersiz kare numaraları). */
+  clips: Record<WitchClip, number[]>;
+  /** Her benzersiz karede asanın başı. */
   tips: [number, number][];
 }
 
-export interface CatAnim {
-  /** Yürüme ve sürünme karelerinin ortak boyutu (yüz sağa bakar). */
-  size: [number, number];
-  /** Pençelerin bastığı çizgi, kedinin kuyruk dahil boyu ve sürünürken burnunun ucu. */
+export interface CatArt {
+  crop: [number, number, number, number];
+  ds: number;
+  count: number;
+  clips: Record<CatClip, number[]>;
+  /** Pençelerin bastığı çizgi ve oturan kedinin kutusu (kaynak pikseli). */
   ground: number;
-  height: number;
+  sitBox: [number, number, number, number];
+  /** Yürürken gövde boyu ve sürtünürken burnun ucu (yüz sağa bakar). */
+  bodyW: number;
   nose: number;
 }
 
 export interface AnimArt {
   stages: StageArt[];
-  cat: CatAnim;
+  cat: CatArt;
 }
 
 ''')
-    f.write('export const ANIM_ART: Record<string, AnimArt> = ' + json.dumps(art, indent=2) + ';\n')
+    f.write('export const ANIM_ART: Record<string, AnimArt> = ' + json.dumps(art) + ';\n')

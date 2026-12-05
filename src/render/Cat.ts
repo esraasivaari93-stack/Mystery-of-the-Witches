@@ -1,50 +1,47 @@
 import Phaser from 'phaser';
-import { ANIM_ART } from './animArt';
+import { ANIM_ART, CatArt, CatClip } from './animArt';
 import { BOARD_W, FRAME_ORN, FRAME_PAD, GameLayout, SIDE_W } from './layout';
 import { Profile } from './profiles';
-import { WARM_TINT, Witch, animKey, placeStage, toScreen } from './Witch';
+import { WARM_TINT, Witch } from './Witch';
 
-/** Yürüme (0..3) ve eteğe sürünme (0..3) kareleri; yüz sağa bakar. */
-export const catAnimKey = (p: Profile, kind: 'walk' | 'rub', i: number) => `cat${kind}_${p.id}_${i}`;
+/** Kedi karelerinin dokuları (bütün kediler ortak tuvalde, yüz sağa bakar). */
+export const catKey = (p: Profile, n: number) => `cat_${p.id}_${n}`;
 
-/** Okşama sırası: [kare, bekleme saniyesi]. Kareler kesme ile değişir (geçiş yok). */
-const PET_SEQ: [number, number][] = [
-  [1, 0.13], [2, 0.13], [3, 0.2], [4, 0.28], [5, 1.0], [6, 0.32], [7, 1.3], [6, 0.3],
-  [5, 0.8], [6, 0.3], [7, 1.1], [4, 0.28], [3, 0.2], [2, 0.13], [1, 0.13],
-];
-const PET_TOTAL = PET_SEQ.reduce((a, [, d]) => a + d, 0);
+export function queueCat(scene: Phaser.Scene, p: Profile) {
+  const art = ANIM_ART[p.id].cat;
+  for (let n = 0; n < art.count; n++) {
+    const key = catKey(p, n);
+    if (!scene.textures.exists(key)) scene.load.image(key, `assets/anim/${p.id}/c_${n}.webp`);
+  }
+}
 
 /** Arka planda yürüyen kedinin zemin çizgisi (cadının ayaklarından biraz geride). */
 const WALK_Y = 650;
-const WALK_SPEED = 66;
-/** Sürünme: yaklaşma kareleri, sonra başını eteğe sürtme kareleri sırayla. */
-const RUB_IN = 0.9;
-const RUB_STEP = 0.42;
-const RUB_TIMES = 6;
+/** Yürürken bir karede alınan yol, gövde boyunun oranı olarak; yürüyüş ~10 kare/sn. */
+const STRIDE = 0.07;
+const WALK_FPS = 10;
+const FPS = { sit: 8, rise: 12, turn: 12, rub: 10 } as const;
 
-const smooth = (a: number, b: number, x: number) => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
+type State = 'sit' | 'pet' | 'busy';
 
-type State = 'sit' | 'leave' | 'walk' | 'linger' | 'return' | 'rub' | 'settle' | 'pet';
+/** Sırayla yapılacak bir iş: süresi dolunca ya da `done` doğru dönünce biter. */
+interface Act {
+  run: (dt: number, t: number) => boolean;
+}
 
 /**
- * Cadının kedisi. Çoğu zaman cadının yanında oturur; ara sıra kalkıp oyun
- * tahtasının arkasından atölyenin öbür yanına yürür, orada biraz oyalanır,
- * döner, cadının eteğine sürünür ve yerine oturur. Cadı ara sıra çömelip
- * kedisinin başını ve sırtını okşar.
+ * Cadının kedisi. Çoğu zaman cadının yanında oturur, kuyruğunu oynatır; ara
+ * sıra kalkıp oyun tahtasının arkasından atölyenin öbür yanına yürür, orada
+ * oturup biraz oyalanır, döner, cadının eteğine sürtünür ve yerine oturur.
+ * Cadı ara sıra çömelip kedisini okşar; o sırada kedi cadının karelerindedir.
  */
 export class Cat {
-  private readonly scene: Phaser.Scene;
   private readonly profile: Profile;
   private readonly L: GameLayout;
   private readonly witch: Witch;
-  private sitter: Phaser.GameObjects.Image;
-  private readonly sitShadow: Phaser.GameObjects.Image;
-  /** Yürüyen ya da sürünen kedi (tek resim, karesi değişir). */
-  private readonly mover: Phaser.GameObjects.Image;
-  private readonly moveShadow: Phaser.GameObjects.Image;
+  private readonly art: CatArt;
+  private readonly img: Phaser.GameObjects.Image;
+  private readonly shadow: Phaser.GameObjects.Image;
 
   private state: State = 'sit';
   private stateT = 0;
@@ -52,36 +49,40 @@ export class Cat {
   private wait: number;
   private nextPet: number;
   private pendingPet = false;
-  /** Yürüyen kedinin konumu, yönü ve yürüdüğü yol (adım karesi için). */
-  private x = 0;
-  private y = WALK_Y;
-  private dir: 1 | -1 = 1;
-  private dist = 0;
-  private targetX = 0;
-  private lingerFor = 0;
-  /** Yerine varış anı (oturma geçişi için); -1 henüz yolda. */
-  private arrivedAt = -1;
-  /** Dönüşümde yeni oturan kedinin belirmesi. */
-  private sitFade = { v: 1 };
+  /** Sırada bekleyen işler. */
+  private acts: Act[] = [];
+  private actT = 0;
 
-  constructor(scene: Phaser.Scene, profile: Profile, stage: number, L: GameLayout, witch: Witch) {
-    this.scene = scene;
+  /** Gösterilen kare. */
+  private clip: CatClip = 'sit';
+  private idx = 0;
+  private frameT = 0;
+  private sitHold = 1;
+  /** Kedinin ekrandaki yeri (kare tuvalinin referans noktası), yönü ve derinliği. */
+  private x = 0;
+  private y = 0;
+  private dir: 1 | -1 = 1;
+  private front = true;
+  private dist = 0;
+  private visible = 1;
+
+  constructor(scene: Phaser.Scene, profile: Profile, _stage: number, L: GameLayout, witch: Witch) {
     this.profile = profile;
     this.L = L;
     this.witch = witch;
+    this.art = ANIM_ART[profile.id].cat;
     this.wait = 9 + Math.random() * 6;
-    this.nextPet = this.t + 12 + Math.random() * 8;
+    this.nextPet = this.t + 10 + Math.random() * 8;
 
-    const CA = ANIM_ART[profile.id].cat;
-    this.sitShadow = scene.add.image(0, 0, 'fx_shadow').setAlpha(0.6).setDepth(2);
-    this.moveShadow = scene.add.image(0, 0, 'fx_shadow').setAlpha(0).setDepth(2.5);
-    this.mover = scene.add
-      .image(0, 0, catAnimKey(profile, 'walk', 0))
-      .setOrigin(0.5, CA.ground / CA.size[1])
+    const A = this.art;
+    const refX = (A.sitBox[0] + A.sitBox[2]) / 2;
+    this.shadow = scene.add.image(0, 0, 'fx_shadow').setAlpha(0.55).setDepth(2.5);
+    this.img = scene.add
+      .image(0, 0, catKey(profile, 0))
+      .setOrigin((refX - A.crop[0]) / (A.crop[2] - A.crop[0]), (A.ground - A.crop[1]) / (A.crop[3] - A.crop[1]))
       .setTint(WARM_TINT)
-      .setAlpha(0)
-      .setDepth(2.6);
-    this.sitter = this.makeSitter(stage);
+      .setDepth(3.2);
+    this.snapHome();
 
     const tick = (_time: number, delta: number) => this.update(Math.min(delta, 50) / 1000);
     scene.events.on(Phaser.Scenes.Events.UPDATE, tick);
@@ -89,59 +90,32 @@ export class Cat {
     this.update(0);
   }
 
-  private makeSitter(stage: number) {
-    const P = placeStage(this.profile, stage, this.L);
-    const [x0, , x1, y1] = P.art.cat;
-    const [x, y] = toScreen(P, (x0 + x1) / 2, y1);
-    return this.scene.add
-      .image(x, y, animKey(this.profile, stage, 'cat'))
-      .setOrigin(0.5, 1)
-      .setScale(P.s)
-      .setFlipX(P.flip < 0)
-      .setTint(WARM_TINT)
-      .setDepth(3.2);
+  // ------------------------------------------------------------ yerleşim
+
+  /** Kedi karelerinin ekran ölçeği (kaynak pikseli başına). */
+  private k() {
+    return this.witch.place.s * this.witch.place.art.catScale;
   }
 
-  /** Oturan kedinin ekrandaki yeri (alt orta), boyu ve eni. */
+  /** Oturduğu yer: cadı karelerindeki kediyle örtüşen nokta ve yönü. */
   private home() {
     const P = this.witch.place;
-    const [x0, y0, x1, y1] = P.art.cat;
-    const [x, y] = this.witch.toScreen((x0 + x1) / 2, y1);
-    return { x, y, w: (x1 - x0) * P.s, h: (y1 - y0) * P.s };
+    const a = P.art;
+    const A = this.art;
+    const refX = (A.sitBox[0] + A.sitBox[2]) / 2;
+    const m = a.catMirror ? -1 : 1;
+    const [x, y] = this.witch.toScreen(a.catOrigin[0] + m * refX * a.catScale, a.catOrigin[1] + A.ground * a.catScale);
+    return { x, y, dir: (m * P.flip) as 1 | -1 };
   }
 
-  /** Yürüme/sürünme karelerinin ölçeği: kuyruk dahil boyu oturan kedinin boyuna yakın. */
-  private moverScale() {
-    return this.home().h / ANIM_ART[this.profile.id].cat.height;
-  }
-
-  /** Cadı dönüşünce kedi de yeni aşamanın resmine geçer. */
-  transform(stage: number) {
-    this.stopPet();
-    const old = this.sitter;
-    this.sitter = this.makeSitter(stage);
-    this.sitFade.v = 0;
-    this.scene.tweens.add({ targets: this.sitFade, v: 1, delay: 400, duration: 1200 });
-    this.scene.tweens.add({ targets: old, alpha: 0, delay: 700, duration: 1000, onComplete: () => old.destroy() });
-    if (this.state !== 'sit') {
-      this.mover.setAlpha(0);
-      this.go('sit');
-    }
-  }
-
-  /** Okşamayı hemen bitirir (cadı yer değiştirmeden ya da dönüşmeden önce). */
-  stopPet() {
-    this.pendingPet = false;
-    if (this.state !== 'pet') return;
-    this.witch.showFrame(null);
-    this.go('sit');
-  }
-
-  // ------------------------------------------------------------ davranış
-
-  private go(state: State) {
-    this.state = state;
-    this.stateT = 0;
+  private snapHome() {
+    const h = this.home();
+    this.x = h.x;
+    this.y = h.y;
+    this.dir = h.dir;
+    this.front = true;
+    this.clip = 'sit';
+    this.idx = 0;
   }
 
   /** Atölyenin öbür yanında, tahtanın arkasından çıkınca durulacak yer. */
@@ -159,188 +133,257 @@ export class Cat {
     return b - a > 40 ? (a + b) / 2 : L.boardX - edge - 30;
   }
 
-  /** Cadının arkasında, yürüyen kedinin kaybolduğu/çıktığı yer. */
-  private behindWitch() {
-    const [x0, , x1] = this.witch.place.art.witch;
-    return this.witch.toScreen((x0 + x1) / 2, 0)[0];
+  /** Eteğe sürtünme yeri: kedi cadıya dönük, burnu eteğe değer. */
+  private rubSpot() {
+    const side = this.witch.catSide();
+    const facing = -side as 1 | -1;
+    const skirt = this.witch.toScreen(this.witch.place.art.skirt, 0)[0];
+    const A = this.art;
+    const refX = (A.sitBox[0] + A.sitBox[2]) / 2;
+    return { x: skirt + facing * 8 - facing * (A.nose - refX) * this.k(), facing };
   }
 
-  /** Eteğin kedi tarafındaki kenarı (ekranda). */
-  private skirtX() {
-    return this.witch.toScreen(this.witch.place.art.skirt, 0)[0];
+  // ------------------------------------------------------------ işler
+
+  private frames(clip: CatClip) {
+    return this.art.clips[clip];
   }
 
-  private walkTo(x: number, dt: number) {
-    const d = x - this.x;
-    const step = Math.sign(d) * Math.min(Math.abs(d), WALK_SPEED * dt);
-    this.x += step;
-    this.dist += Math.abs(step);
-    if (step !== 0) this.dir = step > 0 ? 1 : -1;
-    return Math.abs(d) < 1;
+  /** Bir klibi baştan sona (ya da verilen sırayla) bir kez oynatır. */
+  private clipAct(clip: CatClip, order?: number[], fps = FPS[clip as keyof typeof FPS] ?? 12): Act {
+    const seq = order ?? this.frames(clip).map((_, i) => i);
+    return {
+      run: (_dt, t) => {
+        const i = Math.floor(t * fps);
+        this.clip = clip;
+        this.idx = seq[Math.min(i, seq.length - 1)];
+        return i >= seq.length;
+      },
+    };
+  }
+
+  /** Yön değiştirir (gerekmiyorsa hemen biter). */
+  private turnAct(to: () => 1 | -1): Act {
+    let inner: Act | null = null;
+    return {
+      run: (dt, t) => {
+        if (!inner) {
+          if (to() === this.dir) return true;
+          inner = this.clipAct('turn');
+        }
+        if (inner.run(dt, t)) {
+          this.dir = -this.dir as 1 | -1;
+          this.clip = 'walk';
+          this.idx = 0;
+          return true;
+        }
+        return false;
+      },
+    };
+  }
+
+  /**
+   * Hedefe yürür. Arkaya giderken ilk adımlarda geri çekilir (tahtanın ve cadının
+   * arkasına geçer); öne gelirken hedefe `settleFrom` piksel kala öne süzülür.
+   */
+  private walkAct(tx: () => number, ty: number, front: boolean, settleFrom = 140): Act {
+    let y0 = 0;
+    let went = 0;
+    let started = false;
+    return {
+      run: (dt) => {
+        const target = tx();
+        if (!started) {
+          started = true;
+          y0 = this.y;
+          if (!front) this.front = false;
+        }
+        const step = this.art.bodyW * this.k() * STRIDE;
+        const d = target - this.x;
+        const mv = Math.sign(d) * Math.min(Math.abs(d), step * WALK_FPS * dt);
+        this.x += mv;
+        went += Math.abs(mv);
+        this.dist += Math.abs(mv);
+        this.clip = 'walk';
+        this.idx = Math.floor(this.dist / step) % this.frames('walk').length;
+        const left = Math.abs(target - this.x);
+        const f = front ? 1 - Math.min(1, left / settleFrom) : Math.min(1, went / 80);
+        this.y = y0 + (ty - y0) * f;
+        if (left < 1) {
+          this.y = ty;
+          if (front) this.front = true;
+          this.idx = 0;
+          return true;
+        }
+        return false;
+      },
+    };
+  }
+
+  private waitAct(sec: number, idle = false): Act {
+    return {
+      run: (dt, t) => {
+        if (idle) this.sitIdle(dt);
+        return t >= sec;
+      },
+    };
+  }
+
+  private doAct(fn: () => void): Act {
+    return {
+      run: () => {
+        fn();
+        return true;
+      },
+    };
+  }
+
+  /** Otururken kuyruk ve kulak oynatma, aralarda durur. */
+  private sitIdle(dt: number) {
+    this.clip = 'sit';
+    this.frameT += dt;
+    if (this.idx === 0 && this.frameT < this.sitHold) return;
+    if (this.frameT >= 1 / FPS.sit) {
+      this.frameT = 0;
+      this.idx = (this.idx + 1) % this.frames('sit').length;
+      if (this.idx === 0) this.sitHold = 1.2 + Math.random() * 3.5;
+    }
+  }
+
+  /** Kalkıp tahtanın arkasından öbür yana gider, oyalanır, döner, sürtünür, oturur. */
+  private stroll() {
+    const far = this.farPoint();
+    const back = () => (far > this.x ? 1 : -1) as 1 | -1;
+    const sitDown = this.clipAct('rise', [4, 3, 2, 1, 0]);
+    const rise = this.clipAct('rise');
+    this.acts = [
+      this.clipAct('rise'),
+      this.turnAct(back),
+      this.walkAct(() => far, WALK_Y, false),
+      sitDown,
+      this.waitAct(2.5 + Math.random() * 3, true),
+      rise,
+      this.turnAct(() => (this.rubSpot().x > this.x ? 1 : -1)),
+      this.walkAct(() => this.rubSpot().x, this.home().y, true),
+      this.turnAct(() => this.rubSpot().facing),
+      this.clipAct('rub'),
+      this.clipAct('rub'),
+      this.turnAct(() => (Math.abs(this.home().x - this.x) < 2 ? this.dir : this.home().x > this.x ? 1 : -1)),
+      this.walkAct(() => this.home().x, this.home().y, true, 1),
+      this.turnAct(() => this.home().dir),
+      this.clipAct('rise', [4, 3, 2, 1, 0]),
+      this.doAct(() => {
+        this.snapHome();
+        this.wait = 16 + Math.random() * 14;
+        this.pendingPet = true;
+        this.go('sit');
+      }),
+    ];
+    this.actT = 0;
+    this.go('busy');
+  }
+
+  // ------------------------------------------------------------ dış
+
+  /** Cadı dönüşünce kedi yerine oturur (yeni aşamanın yerleşimi kendiliğinden gelir). */
+  transform(_stage: number) {
+    this.stopPet();
+    if (this.state !== 'sit') {
+      this.acts = [];
+      this.snapHome();
+      this.go('sit');
+    }
+  }
+
+  /** Okşamayı hemen bitirir (cadı yer değiştirmeden ya da dönüşmeden önce). */
+  stopPet() {
+    this.pendingPet = false;
+    if (this.state !== 'pet') return;
+    this.go('sit');
+    this.witch.stop();
+  }
+
+  /** Test ve gösterim için: hemen bir hareket başlatır. */
+  go(state: State | 'stroll' | 'petNow') {
+    if (state === 'stroll') {
+      this.stopPet();
+      return this.stroll();
+    }
+    if (state === 'petNow') return this.startPet();
+    this.state = state;
+    this.stateT = 0;
+  }
+
+  private startPet() {
+    this.acts = [];
+    this.snapHome();
+    this.state = 'pet';
+    this.stateT = 0;
+    this.witch.pet(2 + Math.floor(Math.random() * 2), () => {
+      if (this.state !== 'pet') return;
+      this.wait = Math.max(this.wait, 10 + Math.random() * 8);
+      this.go('sit');
+    });
   }
 
   private update(dt: number) {
     this.t += dt;
     this.stateT += dt;
-    const T = this.stateT;
-    const side = this.witch.catSide();
-    const home = this.home();
-    let sitAlpha = 1;
-    let sitDx = 0;
-    // Yürüyen/sürünen kedinin karesi ve görünürlüğü
-    let kind: 'walk' | 'rub' = 'walk';
-    let frame = Math.floor(this.dist / (home.w * 0.32)) % 4;
-    let moveA = 0;
-    let front = false;
+    this.visible = 1;
 
     switch (this.state) {
-      case 'sit':
-        if (this.pendingPet && T > 0.7) {
+      case 'sit': {
+        this.sitIdle(dt);
+        const T = this.stateT;
+        if (this.witch.busy()) break;
+        if ((this.pendingPet && T > 0.8) || (this.t > this.nextPet && T > 3)) {
           this.pendingPet = false;
-          this.go('pet');
+          this.nextPet = this.t + 22 + Math.random() * 16;
+          this.startPet();
           break;
         }
-        if (this.t > this.nextPet && T > 3) {
-          this.nextPet = this.t + 24 + Math.random() * 16;
-          this.go('pet');
-          break;
-        }
-        if (T > this.wait) this.go('leave');
-        break;
-
-      case 'leave': {
-        // Cadının arkasına süzülür, oradan yürüyen kedi çıkar
-        const p = Math.min(1, T / 0.6);
-        sitAlpha = 1 - p;
-        sitDx = -side * p * 26 * this.witch.place.s;
-        if (p >= 1) {
-          this.x = this.behindWitch();
-          this.y = WALK_Y;
-          this.targetX = this.farPoint();
-          this.go('walk');
-        }
+        if (T > this.wait) this.stroll();
         break;
       }
-
-      case 'walk':
-      case 'return':
-        sitAlpha = 0;
-        moveA = Math.min(1, T / 0.35);
-        if (this.walkTo(this.targetX, dt)) {
-          if (this.state === 'walk') {
-            this.lingerFor = 3 + Math.random() * 3;
-            this.go('linger');
-          } else this.go('rub');
+      case 'pet':
+        // Kedi cadının karelerinde; ayrı kedi okşama başında ve sonunda örtüşerek geçer
+        this.clip = 'sit';
+        this.idx = 0;
+        this.visible = 1 - this.witch.catCover();
+        break;
+      case 'busy':
+        while (this.acts.length) {
+          this.actT += dt;
+          if (!this.acts[0].run(dt, this.actT)) break;
+          this.acts.shift();
+          this.actT = 0;
+          dt = 0;
         }
         break;
-
-      case 'linger':
-        sitAlpha = 0;
-        moveA = 1;
-        frame = 0;
-        if (T > this.lingerFor) {
-          this.targetX = this.behindWitch();
-          this.go('return');
-        }
-        break;
-
-      case 'rub': {
-        // Cadının arkasından çıkıp eteğine yaklaşır, başını eteğe sürter
-        sitAlpha = 0;
-        kind = 'rub';
-        front = true;
-        const facing = -side as 1 | -1;
-        this.dir = facing;
-        const k = this.moverScale();
-        const CA = ANIM_ART[this.profile.id].cat;
-        const nose = this.skirtX() + facing * 6;
-        const approach = (1 - smooth(0, RUB_IN, T)) * 46;
-        let push = 0;
-        if (T < RUB_IN) frame = T < RUB_IN / 2 ? 0 : 1;
-        else {
-          const n = Math.floor((T - RUB_IN) / RUB_STEP);
-          frame = n % 2 === 0 ? 2 : 3;
-          push = frame === 3 ? 3 : 0;
-        }
-        this.x = nose - facing * ((CA.nose - CA.size[0] / 2) * k + approach) + facing * push;
-        this.y = home.y;
-        moveA = Math.min(1, T / 0.3);
-        if (T > RUB_IN + RUB_STEP * RUB_TIMES) {
-          this.arrivedAt = -1;
-          this.go('settle');
-        }
-        break;
-      }
-
-      case 'settle': {
-        // Dönüp birkaç adımla yerine gider, oturur
-        front = true;
-        sitAlpha = 0;
-        moveA = 1;
-        if (this.arrivedAt < 0) {
-          if (this.walkTo(home.x, dt)) this.arrivedAt = T;
-        } else {
-          const f = smooth(0, 0.35, T - this.arrivedAt);
-          sitAlpha = f;
-          moveA = 1 - f;
-          frame = 0;
-          if (f >= 1) {
-            this.wait = 16 + Math.random() * 14;
-            this.pendingPet = true;
-            this.go('sit');
-          }
-        }
-        break;
-      }
-
-      case 'pet': {
-        // Cadı çömelir, kediye uzanır, başını ve sırtını okşar, kalkar. Kedi karelerin içindedir.
-        sitAlpha = 0;
-        let u = T;
-        let k: number | null = null;
-        for (const [fr, hold] of PET_SEQ) {
-          if (u < hold) {
-            k = fr;
-            break;
-          }
-          u -= hold;
-        }
-        this.witch.showFrame(k);
-        if (T >= PET_TOTAL) {
-          this.witch.showFrame(null);
-          this.wait = Math.max(this.wait, 10 + Math.random() * 8);
-          this.go('sit');
-          sitAlpha = 1;
-        }
-        break;
-      }
     }
 
-    // Oturan kedi: çok hafif nefes
-    const breath = 1 + 0.006 * Math.sin(this.t * 2.4);
-    const s = this.witch.place.s;
-    this.sitter
-      .setPosition(home.x + sitDx, home.y)
-      .setScale(s, s * breath)
-      .setAlpha(sitAlpha * this.sitFade.v);
-    this.sitShadow
-      .setPosition(home.x + sitDx, home.y - 2)
-      .setDisplaySize(home.w * 1.2, 16)
-      .setAlpha(0.6 * (this.state === 'pet' ? 1 : sitAlpha));
-
-    // Yürüyen/sürünen kedi
-    const k = this.moverScale();
-    const CA = ANIM_ART[this.profile.id].cat;
-    this.mover
-      .setTexture(catAnimKey(this.profile, kind, frame))
-      .setScale(k)
+    if (this.state === 'sit') {
+      // Cadı aşama değiştirince ya da yerleşim değişince yerinde kalsın
+      const h = this.home();
+      this.x = h.x;
+      this.y = h.y;
+      this.dir = h.dir;
+    }
+    const k = this.k();
+    const A = this.art;
+    this.img
+      .setTexture(catKey(this.profile, A.clips[this.clip][this.idx]))
+      .setScale(k / A.ds)
       .setFlipX(this.dir < 0)
-      .setPosition(this.x, front ? (this.state === 'settle' ? home.y : this.y) : WALK_Y)
-      .setDepth(front ? 3.25 : 2.6)
-      .setAlpha(moveA);
-    this.moveShadow
-      .setPosition(this.mover.x, this.mover.y - 1)
-      .setDisplaySize(CA.size[0] * k * 0.8, 12)
-      .setAlpha(0.45 * moveA);
+      .setPosition(this.x, this.y)
+      .setDepth(this.front ? 3.2 : 2.6)
+      .setAlpha(this.visible);
+    const sitting = this.clip === 'sit' || (this.clip === 'rise' && this.idx < 2);
+    const w = (sitting ? A.sitBox[2] - A.sitBox[0] : A.bodyW * 0.8) * k;
+    this.shadow
+      .setPosition(this.x, this.y - 2)
+      .setDisplaySize(w * 1.15, 14)
+      .setDepth(this.front ? 2.5 : 2.4)
+      .setAlpha(0.5 * this.visible);
   }
 }

@@ -21,8 +21,8 @@ import {
   computeGameLayout,
   mirrorLayout,
 } from '../render/layout';
-import { Cat, catAnimKey } from '../render/Cat';
-import { ANIM_FRAMES, Witch, animKey } from '../render/Witch';
+import { Cat, queueCat } from '../render/Cat';
+import { Witch, dropStages, queueStage } from '../render/Witch';
 import {
   Profile,
   backgroundKey,
@@ -113,19 +113,28 @@ export class GameScene extends Phaser.Scene {
     super('Game');
   }
 
-  /** Yalnızca seçili cadının hareket kareleri yüklenir (yer değiştirmede önbellekten gelir). */
+  /**
+   * Yalnızca seçili cadının şu anki (ve dönüşümde geçilecek) aşamasının kareleri
+   * yüklenir; bir sonraki aşama oyun sürerken arka planda gelir.
+   */
   preload() {
     const p = getProfile(this.registry.get('profile') ?? loadProfileId());
-    const dir = `assets/anim/${p.id}`;
-    for (let s = 0; s < 4; s++) {
-      for (let k = 0; k < ANIM_FRAMES; k++) this.load.image(animKey(p, s, k), `${dir}/s${s + 1}_${k}.webp`);
-      this.load.image(animKey(p, s, 'stand'), `${dir}/s${s + 1}_stand.webp`);
-      this.load.image(animKey(p, s, 'cat'), `${dir}/s${s + 1}_cat.webp`);
-    }
-    for (let i = 0; i < 4; i++) {
-      this.load.image(catAnimKey(p, 'walk', i), `${dir}/walk${i + 1}.webp`);
-      this.load.image(catAnimKey(p, 'rub', i), `${dir}/rub${i + 1}.webp`);
-    }
+    const data = (this.sys.settings.data ?? {}) as GameSceneData;
+    const startLevel = Math.max(1, Number(new URLSearchParams(location.search).get('seviye')) || 1);
+    const stage = stageForLevel(data.core?.level ?? startLevel);
+    const need = [stage];
+    if (data.arrive) need.push(data.arrive.fromStage);
+    dropStages(this, p, [...need, stage + 1]);
+    for (const s of need) queueStage(this, p, s);
+    queueCat(this, p);
+  }
+
+  /** Bir sonraki aşamanın karelerini oyun sürerken yükler. */
+  private prefetchNextStage() {
+    const next = stageForLevel(this.core.level) + 1;
+    if (next >= STAGE_LEVELS.length) return;
+    queueStage(this, this.profile, next);
+    if (this.load.list.size > 0) this.load.start();
   }
 
   create() {
@@ -166,6 +175,7 @@ export class GameScene extends Phaser.Scene {
     this.watchResize();
 
     this.time.addEvent({ delay: 650, loop: true, callback: () => this.glint() });
+    this.time.delayedCall(1500, () => this.prefetchNextStage());
     if (data.reopen === 'gameOver') this.showGameOver(this.lastRecord);
     else if (data.reopen === 'pause') this.openPause();
     else if (data.arrive) this.arrive(data.arrive.fromStage);
