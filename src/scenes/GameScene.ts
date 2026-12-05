@@ -36,7 +36,7 @@ import {
 } from '../render/profiles';
 import { sfx } from '../render/Sfx';
 import { Dialog, goTo, makeIconButton, showDialog } from '../render/ui';
-import { amuletGemYs, generateWorkshop, workshopLights } from '../render/workshop';
+import { amuletGemYs, backdropShade } from '../render/workshop';
 
 const GEM_SIZE = CELL * 0.94;
 const DAS_DELAY = 170;
@@ -163,7 +163,7 @@ export class GameScene extends Phaser.Scene {
     this.registry.set('transitioning', false);
     this.pendingSwap = null;
 
-    this.buildWorkshop();
+    this.buildBackdrop();
     const stage = stageForLevel(this.core.level);
     this.witch = new Witch(this, this.profile, data.arrive ? data.arrive.fromStage : stage, this.L);
     this.cat = new Cat(this, this.profile, data.arrive ? data.arrive.fromStage : stage, this.L, this.witch);
@@ -218,35 +218,13 @@ export class GameScene extends Phaser.Scene {
 
   // ------------------------------------------------------------ kurulum
 
-  /** Atölye: duvar, raflar, taş zemin; sağdaki pencereden seçilen manzara görünür. */
-  private buildWorkshop() {
-    // Doku aynasız yerleşimle çizilir; ayna yerleşimde ters çevrilip gösterilir.
-    const L = this.base;
-    const mirrored = this.L.mirrored;
-    const mx = (x: number) => (mirrored ? L.W - x : x);
-    const key = generateWorkshop(this, L);
-    const info = workshopLights(L);
-    if (info.window) {
-      const w = { ...info.window, x: mirrored ? L.W - info.window.x - info.window.w : info.window.x };
-      const backdrop = this.registry.get('backdrop') ?? loadBackdrop(this.profile);
-      const view = this.add.image(w.x + w.w / 2, w.y + w.h / 2, backgroundKey(this.profile, backdrop));
-      // Manzaranın ortasından bir kesit; pencere biraz uzaktaymış gibi
-      view.setScale(Math.max(w.w / view.width, w.h / view.height) * 1.6);
-    }
-    this.add.image(0, 0, key).setOrigin(0).setFlipX(mirrored);
-
-    // Fener ve mumların titreyen ışığı
-    for (const [x, y, s] of info.lights) {
-      const glow = this.add.image(mx(x), y, 'fx_glow').setBlendMode(Phaser.BlendModes.ADD).setScale(1.5 * s).setAlpha(0.55).setDepth(1);
-      let phase = Math.random() * 100;
-      const tick = (_t: number, dt: number) => {
-        phase += dt * 0.001;
-        const n = Math.sin(phase * 7.3) * 0.5 + Math.sin(phase * 13.1) * 0.3 + Math.sin(phase * 23.7) * 0.2;
-        glow.setAlpha(0.5 + n * 0.07).setScale(1.5 * s * (1 + n * 0.03));
-      };
-      this.events.on(Phaser.Scenes.Events.UPDATE, tick);
-      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.events.off(Phaser.Scenes.Events.UPDATE, tick));
-    }
+  /** Seçilen manzara bütün ekranı kaplar; yazılar ve taşlar okunsun diye üstüne hafif gölge düşer. */
+  private buildBackdrop() {
+    const W = this.L.W;
+    const backdrop = this.registry.get('backdrop') ?? loadBackdrop(this.profile);
+    const view = this.add.image(W / 2, HEIGHT / 2, backgroundKey(this.profile, backdrop));
+    view.setScale(Math.max(W / view.width, HEIGHT / view.height));
+    this.add.image(0, 0, backdropShade(this, this.L)).setOrigin(0);
   }
 
   private buildBoard() {

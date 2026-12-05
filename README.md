@@ -29,18 +29,19 @@ Ana menü (Oyna · Nasıl Oynanır · Ses) → cadı seçimi → arka plan seçi
 Oyunda cadının üstünde **Duraklat**, **Yeniden Başla** ve **Ana Menü** simgeleri var (klavyede P / R / M);
 yeniden başlatma ve menüye dönüş onay ister.
 
-### Oyun ekranı: cadının atölyesi
+### Oyun ekranı
 
-- Sonbahar temalı, kehribar ışıklı bir atölye: taş duvar, ahşap raflar, iksir şişeleri, taş zemin.
-  Hepsi kodla çizilir (`src/render/workshop.ts`). Sağ duvardaki pencereden seçilen arka plan görünür.
-- Cadı ve kedisi çerçevesiz, doğrudan atölyenin zemininde durur; ayaklarının altında temas gölgesi vardır.
+- Arka plan seçme ekranında seçilen manzara bütün oyun ekranını kaplar. Taşlar, yazılar ve cadı
+  okunur kalsın diye üstüne kodla çizilen hafif bir gölge düşer: kenarlar ve zemin koyulaşır, tahtanın
+  arkasında yumuşak gölge olur (`backdropShade`, `src/render/workshop.ts`).
+- Cadı ve kedisi çerçevesiz, doğrudan manzaranın önünde durur; ayaklarının altında temas gölgesi vardır.
 - Tahta: mat koyu kahverengi zemin, ince ızgara, köşe süslü ince altın çerçeve. Düşen üçlünün sütunu
   hafif kehribar ışıkla aydınlanır ve üçlüyle birlikte kayar.
-- Sağ kenarda daldan zincirle sarkan küçük **Sıradaki** tılsımı; altında puan ve en iyi puanın yazdığı
+- Sağ kenarda zincirle sarkan küçük **Sıradaki** tılsımı; altında puan ve en iyi puanın yazdığı
   ahşap levha ve dönüşüm ilerlemesiyle dolan iksir şişesi (seviye, cadının evresi, kalan taş).
 - Cadının üstünde üç simge düğme: Duraklat, Yeniden Başla, Ana Menü (üzerine gelince adı görünür).
 - Ekran oranına uyum: oyun ekranının genişliği 4:3 ile 16:9 arasında değişir (960–1280 sanal piksel).
-  Dar ekranda önce dekor alanı daralır ve pencere gizlenir; tahta, hücreler, tılsım, göstergeler ve düğmeler
+  Dar ekranda önce dekor alanı daralır; tahta, hücreler, tılsım, göstergeler ve düğmeler
   aynı boyda kalır. Pencere oyun sırasında yeniden boyutlanırsa oyun kaldığı yerden sürer.
 - Yazı tipi: Lora (Türkçe karakter desteği olan serif; `@fontsource/lora` ile pakete dahil).
 - **Her seviyede yer değiştirme:** seviye atlanınca sıradaki üçlü geldiğinde cadı ışığa dönüşüp kaybolur,

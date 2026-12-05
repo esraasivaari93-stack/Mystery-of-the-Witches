@@ -122,6 +122,44 @@ export function generateWorkshop(scene: Phaser.Scene, L: GameLayout) {
   return key;
 }
 
+/**
+ * Tam ekran manzaranın üstüne düşen gölge: kenarlar ve zemin koyulaşır, tahtanın
+ * arkasına yumuşak bir gölge düşer. Böylece taşlar, yazılar ve cadı manzaranın
+ * önünde okunur kalır.
+ */
+export function backdropShade(scene: Phaser.Scene, L: GameLayout) {
+  const key = `bgshade_${L.W}_${L.boardX}`;
+  if (scene.textures.exists(key)) return key;
+  const W = L.W;
+  const H = HEIGHT;
+  canvasTexture(scene, key, W, H, (ctx) => {
+    ctx.fillStyle = 'rgba(8,4,2,0.28)';
+    ctx.fillRect(0, 0, W, H);
+    const v = ctx.createLinearGradient(0, 0, 0, H);
+    v.addColorStop(0, 'rgba(8,4,2,0.25)');
+    v.addColorStop(0.35, 'rgba(8,4,2,0)');
+    v.addColorStop(0.75, 'rgba(8,4,2,0.05)');
+    v.addColorStop(1, 'rgba(8,4,2,0.5)');
+    ctx.fillStyle = v;
+    ctx.fillRect(0, 0, W, H);
+    const r = ctx.createRadialGradient(W / 2, H / 2, H * 0.45, W / 2, H / 2, Math.max(W, H) * 0.75);
+    r.addColorStop(0, 'rgba(8,4,2,0)');
+    r.addColorStop(1, 'rgba(8,4,2,0.45)');
+    ctx.fillStyle = r;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.8)';
+    ctx.shadowBlur = 34;
+    ctx.shadowOffsetX = 10;
+    ctx.shadowOffsetY = 14;
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(L.boardX - FRAME_PAD + 4, L.boardY - FRAME_PAD + 4, BOARD_W + FRAME_PAD * 2 - 8, BOARD_H + FRAME_PAD * 2 - 8);
+    ctx.restore();
+  });
+  return key;
+}
+
 // ---------------------------------------------------------------- duvar ve zemin
 
 function drawWall(ctx: Ctx, W: number, floorY: number, rnd: () => number) {
