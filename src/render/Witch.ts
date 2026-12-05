@@ -76,7 +76,10 @@ export function placeStage(profile: Profile, stage: number, L: GameLayout): Plac
   const [a, b] = L.witchX < L.boardX ? [6, L.boardX - edge - 4] : [L.boardR + edge + 4, L.W - 6];
   const standH = art.witch[3] - art.witch[1];
   const s = Math.min((STAND_H * L.witchScale) / standH, (b - a) / (art.crop[2] - art.crop[0]));
-  return { art, s, cx: (a + b) / 2, feetY: L.feetY, flip: L.mirrored ? -1 : 1 };
+  // Cadı her zaman tahtaya baksın. Çizimlerde cadı kedisine dönük durur (catSide: kedinin yanı),
+  // tahta soldaysa sola, sağdaysa sağa bakması gerekir; gerekiyorsa kareler yatay çevrilir.
+  const toBoard = L.witchX < L.boardX ? 1 : -1;
+  return { art, s, cx: (a + b) / 2, feetY: L.feetY, flip: (toBoard * art.catSide) as 1 | -1 };
 }
 
 /** Kaynak pikselini ekran koordinatına çevirir. */

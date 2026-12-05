@@ -61,7 +61,8 @@ Cadı ve kedi, ortak tuvalde çizilmiş 12 fps kliplerden oynatılır; resimler 
 - **Kedi** (`src/render/Cat.ts`): cadının yanında oturur, kuyruğunu ve kulaklarını oynatır (`sit`).
   Ara sıra kalkar (`rise`), gerekirse döner (`turn`), cadının ve tahtanın arkasından öbür yana yürür
   (`walk`), orada oturup oyalanır, geri gelir, başını cadının eteğine sürter (`rub`) ve yerine oturur.
-- Kareler tahta ile ekran kenarı arasına sığacak biçimde yerleşir; ayna yerleşimde yatay çevrilir.
+- Kareler tahta ile ekran kenarı arasına sığacak biçimde yerleşir. Cadı her zaman tahtaya bakar: çizimde
+  öbür yana dönükse (ör. Ay Cadısı 2–4. aşama) kareler yatay çevrilir, kedi de onunla birlikte yer değiştirir.
 - Dosyalar `cadi-kedi-12fps` klasöründen `tools/make_anim.py` ile üretilir. Cadı kareleri iki
   katmandır (`asa` alta, `asasiz` üste). Ayakta bekleme ve büyü karelerinden oturan kedi çıkarılır
   (kedi klasöründeki oturan kediyle eşlenip renge göre ayrılır); aynı kareler tek dosyaya iner
