@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { addCandle } from '../render/Decor';
 import { HEIGHT, WIDTH } from '../render/layout';
-import { PROFILES, backgroundKey, saveMuted } from '../render/profiles';
+import { HAS_SELECT, PROFILES, backgroundKey, saveMuted } from '../render/profiles';
 import { sfx } from '../render/Sfx';
 import { coverImage, goTo, makeButton, shadowText, showDialog } from '../render/ui';
 
@@ -73,7 +73,7 @@ export class TitleScene extends Phaser.Scene {
 
   private play() {
     sfx.unlock();
-    goTo(this, 'Select');
+    goTo(this, HAS_SELECT ? 'Select' : 'Backdrop');
   }
 
   private howTo() {

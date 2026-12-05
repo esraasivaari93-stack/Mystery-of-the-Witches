@@ -25,7 +25,7 @@ npm run build      # dist/ klasörüne yayın sürümü
 
 ## Ekranlar
 
-Ana menü (Oyna · Nasıl Oynanır · Ses) → cadı seçimi → arka plan seçimi → oyun.
+Ana menü (Oyna · Nasıl Oynanır · Ses) → arka plan seçimi → oyun. (Birden çok cadı açıksa arada cadı seçimi gelir.)
 Oyunda cadının üstünde **Duraklat**, **Yeniden Başla** ve **Ana Menü** simgeleri var (klavyede P / R / M);
 yeniden başlatma ve menüye dönüş onay ister.
 
@@ -81,7 +81,10 @@ Cadı ve kedi, ortak tuvalde çizilmiş 12 fps kliplerden oynatılır; resimler 
 
 ## Cadılar (profiller)
 
-Üç cadı var: **Orman**, **Ay** ve **Güneş Cadısı**. Her birinin kendi 3 arka planı,
+Şu an oyunda yalnızca **Ay Cadısı** (esmer, kara kedili) açık; geliştirme onun üzerinden sürüyor.
+**Orman** ve **Güneş Cadısı**nın kodu ve görselleri duruyor; `src/render/profiles.ts` içindeki
+`ACTIVE_PROFILE_IDS` listesine eklenince geri gelirler ve cadı seçme ekranı kendiliğinden açılır
+(ileride sihir tozuyla satın alınan karakterler olarak düşünülüyor). Her cadının kendi 3 arka planı,
 kendi taş takımı ve büyü rengi var. Cadı yaşlı başlar, seviye 4, 7 ve 10'da bir sonraki aşamaya dönüşür.
 
 - Cadı görselleri: `public/assets/profiles/<profil>/stage1..4.webp` (orijinal görseller `art/source/` içinde)

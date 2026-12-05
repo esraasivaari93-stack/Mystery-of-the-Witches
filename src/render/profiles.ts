@@ -61,7 +61,8 @@ export interface Profile {
   backdrops: [Backdrop, Backdrop, Backdrop];
 }
 
-export const PROFILES: Profile[] = [
+/** Bütün cadılar (ileride satın alınabilir karakterler olarak geri açılabilir). */
+export const ALL_PROFILES: Profile[] = [
   {
     id: 'forest',
     name: 'Orman Cadısı',
@@ -148,7 +149,17 @@ export const PROFILES: Profile[] = [
   },
 ];
 
+/**
+ * Oyunda şu an açık olan cadılar. Geliştirme tek cadı (Ay Cadısı, esmer) üzerinden sürüyor;
+ * diğerlerinin kodu ve görselleri duruyor, buraya eklenince yeniden görünürler.
+ */
+export const ACTIVE_PROFILE_IDS = ['moon'];
+export const PROFILES: Profile[] = ALL_PROFILES.filter((p) => ACTIVE_PROFILE_IDS.includes(p.id));
+
 export const DEFAULT_PROFILE = PROFILES[0];
+
+/** Tek cadı açıksa cadı seçme ekranı atlanır. */
+export const HAS_SELECT = PROFILES.length > 1;
 
 export function getProfile(id: string | undefined): Profile {
   return PROFILES.find((p) => p.id === id) ?? DEFAULT_PROFILE;

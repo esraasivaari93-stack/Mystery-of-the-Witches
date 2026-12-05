@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { FONT, HEIGHT, WIDTH } from '../render/layout';
 import {
   Profile,
+  HAS_SELECT,
   backgroundKey,
   backgroundThumbKey,
   getProfile,
@@ -70,7 +71,7 @@ export class BackdropScene extends Phaser.Scene {
       this.thumbs.push({ root, border });
     });
 
-    makeButton(this, 120, 668, '← Geri', () => goTo(this, 'Select'), { w: 190, h: 48, size: 19 });
+    makeButton(this, 120, 668, HAS_SELECT ? '← Geri' : '← Ana Menü', () => goTo(this, HAS_SELECT ? 'Select' : 'Title'), { w: 190, h: 48, size: 19 });
     makeButton(this, WIDTH - 120, 668, 'Oyna', () => this.play(), { w: 190, h: 48, size: 21, primary: true });
     shadowText(this, WIDTH / 2, 672, '← → seç   ·   Enter: oyna   ·   Esc: geri', 15, '#cdb487');
 
@@ -79,7 +80,7 @@ export class BackdropScene extends Phaser.Scene {
     kb.on('keydown-RIGHT', () => this.select((this.selected + 1) % 3));
     kb.on('keydown-ENTER', () => this.play());
     kb.on('keydown-SPACE', () => this.play());
-    kb.on('keydown-ESC', () => goTo(this, 'Select'));
+    kb.on('keydown-ESC', () => goTo(this, HAS_SELECT ? 'Select' : 'Title'));
 
     this.select(this.selected, true);
     this.cameras.main.fadeIn(450, 0, 0, 0);
