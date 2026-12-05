@@ -12,13 +12,16 @@ Cadı karelerinde oturan kedi de çizilidir. Ayakta bekleme ve büyü karelerind
 çıkarılır (o sırada kedi ayrı bir figür olarak oynar); iniş, uzanma ve okşamada kalır.
 Aynı kareler tek dosyaya iner.
 
-Kullanım: python3 tools/make_anim.py <kaynak klasör>
+Kullanım: python3 tools/make_anim.py <kaynak klasör> [24 fps runway-cikti klasörü]
 Çıktı: public/assets/anim/<profil>/s<aşama>_<n>.webp, c_<n>.webp; src/render/animArt.ts
 """
 import sys, os, json, glob, hashlib, numpy as np, cv2
 from PIL import Image
 
 SRC = sys.argv[1]
+# İsteğe bağlı: 24 fps video kareleri (runway-cikti). Bir aşamanın klasörü varsa o aşamanın
+# bekleme, iniş, uzanma ve okşama klipleri buradan alınır; büyü 12 fps kalır.
+HD = sys.argv[2] if len(sys.argv) > 2 else None
 WITCH = {'moon': 'esmer', 'forest': 'kizil', 'sun': 'sarisin'}
 CAT = {'moon': 'kara', 'forest': 'tekir', 'sun': 'krem'}
 W_CLIPS = ['ayakta-bekleme', 'inis', 'uzanma', 'oksama', 'buyu']
@@ -196,22 +199,38 @@ for p, wname in WITCH.items():
             for f in frames(f'{base}/{k}/asasiz'):
                 staff = load(f.replace('/asasiz/', '/asa/'))
                 body = load(f)
-                raw[k].append((staff, body))
+                raw[k].append((staff, body, False))
         body0 = raw['ayakta-bekleme'][0][1]
         cmask, cf, cmir, corg, score = find_cat(body0, sit)
         print(f'{wname}{s} kedi: ölçek {cf:.3f} ayna {cmir} hata {score:.3f} piksel {int(cmask.sum())}')
         feet = H[f'{wname}{s}']['ayak_hizasi_y']
 
+        fps = {}
+        hd = f'{HD}/{wname}-asama-{s}' if HD else None
+        if hd and os.path.isdir(hd):
+            meta = json.load(open(f'{HD}/oynatim-24.json'))['setler'][f'{wname}-asama-{s}']
+            cut = meta['inis-24']['uzanma_baslangic_indeksi']
+            inis = [load(f) for f in frames(f'{hd}/inis-24')]
+            new = {'ayakta-bekleme': [load(f) for f in frames(f'{hd}/ayakta-bekleme-24')],
+                   'inis': inis[:cut + 1], 'uzanma': inis[cut:],
+                   'oksama': [load(f) for f in frames(f'{hd}/oksama-24')]}
+            for k, fr in new.items():
+                # Video kareleri tek katman; asanın ucu zamanca en yakın 12 fps karenin asa katmanından
+                m, n = len(raw[k]) - 1, len(fr) - 1
+                raw[k] = [(raw[k][round(i * m / n)][0], b, True) for i, b in enumerate(fr)]
+                fps[W_KEY[k]] = 24
+            print(f'{wname}{s}: 24 fps klipler', {k: len(v) for k, v in new.items()})
+
         uniq, ids, clips, tips = [], {}, {}, []
         for k in W_CLIPS:
             clips[W_KEY[k]] = []
-            for j, (staff, body) in enumerate(raw[k]):
+            for j, (staff, body, single) in enumerate(raw[k]):
                 if j in SKIP.get((wname, s, k), []):
                     continue
                 if k in NO_CAT:
                     body = body.copy()
                     body[cmask, 3] = 0
-                comp = np.asarray(Image.alpha_composite(Image.fromarray(staff), Image.fromarray(body)))
+                comp = body if single else np.asarray(Image.alpha_composite(Image.fromarray(staff), Image.fromarray(body)))
                 comp = clean(comp)
                 h = hashlib.sha1(comp.tobytes()).hexdigest()
                 if h not in ids:
@@ -234,7 +253,7 @@ for p, wname in WITCH.items():
             feet=feet, catGround=H[f'{wname}{s}']['kedi_zemin_y'],
             witch=wb, cat=cb, catSide=side, skirt=skirt_edge(solo, side, feet),
             catScale=round(cf, 4), catMirror=cmir, catOrigin=[round(corg[0], 1), round(corg[1], 1)],
-            clips=clips, tips=tips,
+            clips=clips, tips=tips, fps=fps,
         ))
     art[p] = A
     print(p, 'kedi kare', A['cat']['count'], 'cadı kare', [st['count'] for st in A['stages']])
@@ -271,6 +290,8 @@ export interface StageArt {
   clips: Record<WitchClip, number[]>;
   /** Her benzersiz karede asanın başı. */
   tips: [number, number][];
+  /** Varsayılandan farklı oynatma hızı olan klipler (24 fps video kareleri). */
+  fps: Partial<Record<WitchClip, number>>;
 }
 
 export interface CatArt {

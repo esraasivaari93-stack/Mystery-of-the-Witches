@@ -76,7 +76,9 @@ interface Step {
   at?: () => void;
 }
 
-const steps = (clip: WitchClip, idx: number[], fps = FPS[clip]): Step[] => idx.map((i) => ({ clip, i, dur: 1 / fps }));
+const steps = (clip: WitchClip, idx: number[], fps: number = FPS[clip]): Step[] => idx.map((i) => ({ clip, i, dur: 1 / fps }));
+/** Klibin bu aşamadaki hızı: 24 fps video kareleri varsa onların hızı, yoksa varsayılan. */
+const clipFps = (art: StageArt, clip: WitchClip) => art.fps[clip] ?? FPS[clip];
 const range = (a: number, b: number) => {
   const r: number[] = [];
   for (let i = a; a <= b ? i <= b : i >= b; i += a <= b ? 1 : -1) r.push(i);
@@ -84,7 +86,7 @@ const range = (a: number, b: number) => {
 };
 
 /**
- * Cadı. Her aşamada ortak tuvalde çizilmiş 12 fps kliplerden oluşur: ayakta
+ * Cadı. Her aşamada ortak tuvalde çizilmiş kliplerden oluşur (12 fps, varsa 24 fps video kareleri): ayakta
  * bekleme, iniş, uzanma, okşama ve büyü. Hareket yalnızca kare değişimiyle olur.
  */
 export class Witch {
@@ -215,13 +217,18 @@ export class Witch {
 
   /** Kediyi okşar: çömelir, uzanır, `strokes` kez okşar, kalkar. */
   pet(strokes: number, onDone?: () => void) {
-    const last = this.place.art.clips.crouch.length - 1;
+    const art = this.place.art;
+    const at = (clip: WitchClip, idx: number[]) => steps(clip, idx, clipFps(art, clip));
+    // Bağlantı kareleri ortak: çömelmenin sonu = uzanmanın başı, uzanmanın sonu = okşamanın başı ve sonu.
+    const last = art.clips.crouch.length - 1;
+    const reach = art.clips.reach.length - 1;
+    const stroke = art.clips.pet.length - 1;
     const seq = [
-      ...steps('crouch', range(0, last)),
-      ...steps('reach', range(1, 3)),
-      ...Array.from({ length: strokes }, () => steps('pet', range(1, 7))).flat(),
-      ...steps('reach', range(2, 0)),
-      ...steps('crouch', range(last - 1, 0)),
+      ...at('crouch', range(0, last)),
+      ...at('reach', range(1, reach)),
+      ...Array.from({ length: strokes }, () => at('pet', range(1, stroke))).flat(),
+      ...at('reach', range(reach - 1, 0)),
+      ...at('crouch', range(last - 1, 0)),
     ];
     this.play(seq, onDone);
     this.petLen = seq.reduce((a, s) => a + s.dur, 0);
@@ -266,7 +273,7 @@ export class Witch {
       const n = this.place.art.clips.idle.length - 1; // son kare ilk kareyle aynı
       if (this.idx === 0 && this.stepT < this.idleHold) {
         // duraklama
-      } else if (this.stepT >= 1 / FPS.idle) {
+      } else if (this.stepT >= 1 / clipFps(this.place.art, 'idle')) {
         this.stepT = 0;
         this.idx = (this.idx + 1) % n;
         if (this.idx === 0) this.idleHold = 0.3 + Math.random() * 0.9;

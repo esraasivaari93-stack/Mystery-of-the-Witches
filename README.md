@@ -67,6 +67,11 @@ Cadı ve kedi, ortak tuvalde çizilmiş 12 fps kliplerden oynatılır; resimler 
   (kedi klasöründeki oturan kediyle eşlenip renge göre ayrılır); aynı kareler tek dosyaya iner
   (`public/assets/anim/<profil>/s<aşama>_<n>.webp`, `c_<n>.webp`; `src/render/animArt.ts`: klip
   sıraları, ayak hizası, kedinin yeri ve ölçeği, etek kenarı, her karede asanın başı).
+- **24 fps video kareleri (deneme):** Yapay zekâ ile üretilmiş video klipler karelere çevrilip bir aşamanın
+  bekleme, iniş, uzanma ve okşama kliplerinin yerine geçebilir; büyü 12 fps kalır. Şimdilik yalnızca
+  Ay Cadısı 2. aşamada var. Üretim: `python3 tools/make_anim.py <cadi-kedi-12fps> <runway-cikti>`;
+  `runway-cikti/<cadı>-asama-<n>/{ayakta-bekleme-24,inis-24,oksama-24}` klasörü olan aşamalar 24 fps
+  oynar (`animArt.ts` içinde `fps`). Video kareleri tek katmandır; asanın ucu en yakın 12 fps kareden alınır.
 - Oyun yalnızca seçili cadının o anki aşamasını yükler; bir sonraki aşama oyun sürerken arka planda
   gelir, gerekmeyenler bellekten atılır.
 
