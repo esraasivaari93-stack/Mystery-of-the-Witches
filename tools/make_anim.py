@@ -225,12 +225,17 @@ for p, wname in WITCH.items():
         fps = {}
         hd = f'{HD}/{wname}-asama-{s}' if HD else None
         if hd and os.path.isdir(hd):
-            meta = json.load(open(f'{HD}/oynatim-24.json'))['setler'][f'{wname}-asama-{s}']
-            cut = meta['inis-24']['uzanma_baslangic_indeksi']
-            inis = [load(f) for f in frames(f'{hd}/inis-24')]
-            new = {'ayakta-bekleme': [load(f) for f in frames(f'{hd}/ayakta-bekleme-24')],
-                   'inis': inis[:cut + 1], 'uzanma': inis[cut:],
-                   'oksama': [load(f) for f in frames(f'{hd}/oksama-24')]}
+            # Hangi klipler geldiyse onlar 24 fps olur; gelmeyenler 12 fps kalır.
+            new = {}
+            if os.path.isdir(f'{hd}/ayakta-bekleme-24'):
+                new['ayakta-bekleme'] = [load(f) for f in frames(f'{hd}/ayakta-bekleme-24')]
+            if os.path.isdir(f'{hd}/inis-24'):
+                meta = json.load(open(f'{HD}/oynatim-24.json'))['setler'][f'{wname}-asama-{s}']
+                cut = meta['inis-24']['uzanma_baslangic_indeksi']
+                inis = [load(f) for f in frames(f'{hd}/inis-24')]
+                new['inis'], new['uzanma'] = inis[:cut + 1], inis[cut:]
+            if os.path.isdir(f'{hd}/oksama-24'):
+                new['oksama'] = [load(f) for f in frames(f'{hd}/oksama-24')]
             for k, fr in new.items():
                 # Video kareleri tek katman; asanın ucu zamanca en yakın 12 fps karenin asa katmanından
                 m, n = len(raw[k]) - 1, len(fr) - 1
