@@ -30,8 +30,9 @@ C_KEY = {'oturarak-bekleme': 'sit', 'oturustan-kalkis': 'rise', 'yuruyus': 'walk
 DS = 0.66      # cadı karelerinin küçültmesi (oyunda ~1:1 görünür)
 CAT_DS = 0.36  # kedi kareleri (oyunda kedi ~0.3 ölçekle görünür)
 PLAY = json.load(open(f'{SRC}/oynatim.json'))
-# Yeniden çizilecek bozuk kareler: oynatma sırasından çıkarılır (dosyalar yine üretilir)
-SKIP = {('sarisin', 3, 'inis'): [1, 5, 6], ('sarisin', 4, 'inis'): [5, 6]}
+# Yeniden çizilecek bozuk kareler buraya yazılır: oynatma sırasından çıkarılır,
+# ör. {('sarisin', 3, 'inis'): [1, 5]}
+SKIP = {}
 H = PLAY['kaynak_hizalari']
 
 
